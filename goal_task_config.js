@@ -22,7 +22,7 @@ export const CONFIG = {
   tutorialWiggle: 8,
   tutorialPositions: { octopus: [-0.7, -0.2], fish: [0, 0.45], stingray: [0.7, -0.2] },
   // Practice: one day at each of three fishing spots, in this order: amounts increasing, then decreasing, then stable
-  // (Simulation/schedule.py export_practice_files), so that each spot shows one way the amounts can change. Its fuel and
+  // (Simulation/schedule.py export_practice_files), so that each spot shows one way the amounts can change. Its year and
   // coins are not counted, and there are no end-of-day ratings. practiceSpots: names of CONFIG.environments.
   practiceDays: ['practice/practice_day1.csv', 'practice/practice_day2.csv', 'practice/practice_day3.csv'],
   practiceSpots: ['Countryside', 'Fishing port', 'Cliffs'],
@@ -74,7 +74,7 @@ export const CONFIG = {
   // Durations (seconds)
   newEnvironmentDuration: 3,
   catchDuration: 2,
-  fishAgainDelay: 0.5,       // the "Fish again!" button appears after this delay
+  fishAgainDelay: 0.5,       // the net of the boat becomes clickable ("Click on the net to fish again") after this delay
   outcomeMinDuration: 1.5,   // end-of-day screen without a sale: the button appears after this delay
   // goal reached: the merchant boat arrives in merchantDuration, stays merchantStay (sale shown), leaves in
   // merchantDuration; the button appears after it (3 s in all)

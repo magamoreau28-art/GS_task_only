@@ -4,11 +4,12 @@
  *   Session  : welcome -> step-by-step tutorial (slides and guided screens) -> practice (3 spots, one day each)
  *              -> comprehension quiz -> "Your fishing trip begins!" -> main task -> end
  *   Main task: 9 fishing spots (megablocks, one background each); a spot ends after the day during which the session
- *              reaches its `ends_at_trial` (megablocks.csv). When the fuel (session trials) runs out, the game stops
+ *              reaches its `ends_at_trial` (megablocks.csv). When the year (session trials) is over, the game stops
  *              and the net is lost.
  *   Day      : (block) trial 1 (free choice) -> goal setting -> trials, with a "keep fishing or leave?" probe after
  *              trial 3, 5, 7... -> end of the day (goal reached / left / 20-catch limit) -> end-of-day ratings.
- *   Trial    : choice screen -> catch (the net grows; it is emptied first if the creature changed) -> "Fish again!".
+ *   Trial    : choice screen -> catch (the net grows; it is emptied first if the creature changed) -> click on the
+ *              net of the boat to fish again.
  *
  * URL options (testing):  ?participant=XYZ  skips the participant dialog;  ?auto=1  plays automatically;
  *   ?fast=1  shortens all durations;  ?speed=2  twice as fast;  ?megablock=N  skips the instructions, the practice
@@ -87,16 +88,15 @@ const IMAGES = {
   plainSea: 'images/sea_plain.png',   // welcome, text and rating screens
   net: 'images/fishing_net.png',
   bag: 'images/money_bag.png',
-  fuel: 'images/fuel_pump.png',       // petrol pump icon (tools/make_fuel_icon.py)
   merchant: 'images/merchant_boat.png',   // buys the catch when a goal is reached (tools/make_merchant_boat.py)
   ripple: 'images/ripple.png',        // soft ring on the water where the net lands (tools/make_ripple.py)
   ...CONFIG.optionImages,
 };
 const backgroundFile = (environment) => `${CONFIG.environmentFolder}/${environment.background}`;
 // Instruction slides (exported from images/instructions/instructions.pptx), by key, in their order of appearance.
-const SLIDES = ['trip', 'creatures', 'bars', 'net', 'one_type', 'goal_1', 'goal_2', 'goal_3', 'goal_time',
-  'sell', 'leave', 'day_limit', 'spot', 'slight_1', 'slight_2', 'larger_1', 'larger_2', 'fuel', 'feelings',
-  'trend_rating', 'recap', 'switch_best', 'practice', 'start'];
+const SLIDES = ['trip', 'creatures', 'bars', 'net', 'one_type', 'slight_1', 'slight_2', 'larger_1', 'larger_2',
+  'switch_best', 'goal_1', 'goal_2', 'goal_3', 'goal_time', 'sell', 'leave', 'day_limit', 'spot', 'year', 'feelings',
+  'trend_rating', 'recap', 'practice', 'start'];
 const slidePath = (key) => `images/instructions/${key}.jpg`;
 const PRACTICE_SPOTS = CONFIG.practiceSpots.map((name) => {
   const spot = CONFIG.environments.find((environment) => environment.name === name);
@@ -193,7 +193,7 @@ function makeBar(left, y, length, height, fill, opacity = 1) {
   });
 }
 
-/** Dark transparent panel (coins and fuel, end of the day). */
+/** Dark transparent panel (coins and year, end of the day). */
 function makePanel(pos, width, height, opacity) {
   return new visual.Rect({
     win: psychoJS.window, units: 'norm', pos, width, height,
@@ -376,7 +376,7 @@ async function imagesDownloaded() {
 
 const state = {
   phase: 'main',   // 'practice' or 'main' (saved in every data row of a day)
-  trialsDone: 0,   // trials played in the session (the fuel gauge shows the trials left)
+  trialsDone: 0,   // trials played in the session (the year ring shows the part already played)
   coins: 0,
   blockCount: 0,   // days started in the session
 };
@@ -396,7 +396,7 @@ async function runSession() {
     const skipTo = URL_PARAMS.has('quiz') ? 'quiz' : URL_PARAMS.has('practice') ? 'practice' : null;   // testing
     if (!skipTo) await runTutorial();
     if (skipTo !== 'quiz') {
-      for (const key of ['recap', 'switch_best', 'practice']) await slideScreen(key);
+      for (const key of ['recap', 'practice']) await slideScreen(key);
       await runPractice(practiceDays);
     }
     await runQuiz();
@@ -432,7 +432,7 @@ async function slideScreen(key) {
 // ======================================================================================
 // TUTORIAL: slides alternate with guided screens of the game at the tutorial spot (fixed amounts). During a guided
 // screen, an instruction in yellow tells what to do, and only that action is possible. Like the practice, it has its
-// own fuel and coins (restored afterwards); its data rows have phase = 'tutorial'.
+// own year and coins (restored afterwards); its data rows have phase = 'tutorial'.
 // ======================================================================================
 
 const TIP_COLOUR = new util.Color([1, 0.85, 0.3]);   // light yellow: instructions of the tutorial
@@ -461,7 +461,10 @@ async function runTutorial() {
 
   await slideScreen('trip');
   // 1. catching creatures: the participant catches, catches the same creature again, then switches
-  for (const key of ['creatures', 'bars', 'net', 'one_type']) await slideScreen(key);
+  // (the amounts change from one catch to the next, and switching can be worth it, before trying)
+  for (const key of ['creatures', 'bars', 'net', 'one_type', 'slight_1', 'slight_2', 'larger_1', 'larger_2', 'switch_best']) {
+    await slideScreen(key);
+  }
   await runCatchTutorial(spot, block('catch'));
   // 2. a whole day with a goal, up to the sale (no "keep fishing or leave?" question yet)
   for (const key of ['goal_1', 'goal_2', 'goal_3', 'goal_time', 'sell']) await slideScreen(key);
@@ -470,10 +473,8 @@ async function runTutorial() {
   await slideScreen('leave');
   await runBlock(spot, block('leave'), { guide: firstCatch, goalTip: true, forceLeave: true });
   await slideScreen('day_limit');
-  // 4. fishing spots and their trends, fuel, end-of-day questions (slides only)
-  for (const key of ['spot', 'slight_1', 'slight_2', 'larger_1', 'larger_2', 'fuel', 'feelings', 'trend_rating']) {
-    await slideScreen(key);
-  }
+  // 4. fishing spots and their trends, the year, end-of-day questions (slides only)
+  for (const key of ['spot', 'year', 'feelings', 'trend_rating']) await slideScreen(key);
   Object.assign(state, saved);
   logEvent('tutorial_end', {});
 }
@@ -504,7 +505,7 @@ async function sceneMessage(zone, text) {
  * Practice: one day at each of the CONFIG.practiceSpots (backgrounds of the main task), with the amounts of
  * CONFIG.practiceDays (one increasing, one decreasing and one stable day; the `trend` column of each file is saved in
  * the data), played like the main task (goal setting, probes) but without the end-of-day ratings. The practice has its
- * own fuel and coins: the main task starts with a full tank, 0 coins and day 1. Data rows have phase = 'practice'.
+ * own year and coins: the main task starts at the beginning of the year, with 0 coins. Data rows have phase = 'practice'.
  */
 async function runPractice(days) {
   const saved = { ...state };
@@ -516,7 +517,7 @@ async function runPractice(days) {
   }
   Object.assign(state, saved);
   logEvent('practice_end', {});
-  await messageScreen('End of the practice.\n\nThe coins of the practice do not count,\nyour trip starts with 0 coins and a full tank.');
+  await messageScreen('End of the practice.\n\nThe coins of the practice do not count,\nyour trip starts with 0 coins, at the beginning of the year.');
 }
 
 // ======================================================================================
@@ -687,28 +688,63 @@ function isProbeTrial(zone) {
 // ======================================================================================
 // SCENE: what is always on screen during the fishing (no numbers except the coins)
 //   - background of the fishing spot
-//   - top right: money bag + coins, fuel gauge (remaining trials)
+//   - top right: money bag + coins, year ring (part of the session's trials already played)
 //   - bottom: net gauge (net icon + current creature, coloured fill, goal box)
 // ======================================================================================
 
 const VALUE_COLOUR = [-0.04, 0.9, 0.08];  // green value bars
-const FUEL_COLOUR = [1, 0.49, -0.8];  // amber yellow (distinct from the orange of the octopus net)
+const YEAR_COLOUR = [1, 0.49, -0.8];  // amber yellow (distinct from the orange of the octopus net)
+// Year ring (coins panel): fills up clockwise from the top with the part of the year already gone (session trials
+// played). Radius and thickness in norm y units.
+const YEAR_RING = { pos: [0.7, 0.37], radius: 0.075, thickness: 0.028 };
+
+/**
+ * Part of the year ring (annular sector) from `from` to `to` (fractions of the full turn, clockwise from the top), as a
+ * filled polygon; `grow` widens it on both sides (glow). Round on screen: x is scaled by the aspect ratio of the window.
+ */
+function makeRingSector(from, to, fill, opacity = 1, grow = 0) {
+  const [w, h] = psychoJS.window.size;
+  const { pos, radius, thickness } = YEAR_RING;
+  const n = Math.max(2, Math.ceil(96 * (to - from)));
+  const arc = (r) => Array.from({ length: n + 1 }, (_, k) => {
+    const angle = 2 * Math.PI * (from + (to - from) * k / n);
+    return [r * Math.sin(angle) * h / w, r * Math.cos(angle)];
+  });
+  const outer = arc(radius + grow);
+  const inner = arc(radius - thickness - grow).reverse();
+  return new visual.ShapeStim({
+    win: psychoJS.window, units: 'norm', pos, vertices: [...outer, ...inner], closeShape: true,
+    fillColor: new util.Color(fill), lineColor: new util.Color(fill), lineWidth: 0, opacity,
+  });
+}
+
+const yearElapsed = () => Math.min(1, state.trialsDone / CONFIG.totalTrials);
+
+/**
+ * Glow at the end of the filled part of the year ring, shown during each catch (fades out), so that the progress of
+ * the year is visible even though one catch adds only a small part of the ring.
+ */
+function makeYearGlow() {
+  const end = yearElapsed();
+  return makeRingSector(Math.max(0, end - 0.04), Math.max(end, 0.01), 'white', 0, 0.012);
+}
 const GAUGE = { left: -0.8, y: -0.85, height: 0.06, goalHeight: 0.07 };
 const netToLength = (net) => Math.min(net, CONFIG.netGaugeMax) / CONFIG.netGaugeMax * CONFIG.netGaugeLength;
 const lengthToNet = (length) => length / CONFIG.netGaugeLength * CONFIG.netGaugeMax;
 
-/** Background of the fishing spot, with the coins and fuel panel unless withPanel = false. */
+/** Background of the fishing spot, with the coins and year panel unless withPanel = false. */
 function drawBackground(withPanel = true) {
   drawBackgroundImage(backgroundFile(currentEnvironment));
   if (!withPanel) return;
-  // coins and fuel in a dark panel, just below the coast band (top right)
-  show(makePanel([0.79, 0.455], 0.36, 0.28, 0.3),
-    makeImage(IMAGES.bag, [0.7, 0.509], [0.07, 0.13]),
-    makeText(String(state.coins), [0.8, 0.509], 0.09),
-    // fuel gauge: its length is the proportion of the session's trials still available
-    makeImage(IMAGES.fuel, [0.665, 0.389], [0.05, 0.107]),   // 200 x 240 px icon, square pixels on a 16:9 screen
-    makeBar(0.72, 0.389, 0.22, 0.045, 'black', 0.4),
-    makeBar(0.72, 0.389, 0.22 * remainingTrials() / CONFIG.totalTrials, 0.045, FUEL_COLOUR));
+  // coins and year in a dark panel, just below the coast band (top right). The trip lasts one year: the ring fills up
+  // clockwise with the proportion of the session's trials already played, and is complete when they run out.
+  const elapsed = yearElapsed();
+  show(makePanel([0.79, 0.435], 0.36, 0.32, 0.3),
+    makeImage(IMAGES.bag, [0.7, 0.52], [0.07, 0.13]),
+    makeText(String(state.coins), [0.8, 0.52], 0.09),
+    makeRingSector(0, 1, 'black', 0.4),
+    makeText('Year', [0.84, 0.37], 0.065));
+  if (elapsed > 0) show(makeRingSector(0, elapsed, YEAR_COLOUR));
 }
 
 /** Goal box of the net gauge: dark box with a white outline, from the start of the gauge to the goal. */
@@ -807,7 +843,7 @@ async function playTrial(zone, row, positionRow = row, guide = null) {
   };
   const { index, rt } = await waitForClick(clickable.map((c) => c.icon), autoChoice);
   const chosen = clickable[index];
-  state.trialsDone++;  // the fuel goes down when the catch is shown
+  state.trialsDone++;  // the year ring advances when the catch is shown (with a glow at its end)
 
   // Catch: switching to another creature empties the net first.
   const switched = zone.option !== null && chosen.name !== zone.option;
@@ -825,7 +861,7 @@ async function playTrial(zone, row, positionRow = row, guide = null) {
   });
 
   // Catch animation (CONFIG.catchDuration): a net drops onto the chosen creature; where it lands, soft ripples spread
-  // on the water, one after the other, and fade.
+  // on the water, one after the other, and fade. Meanwhile, the end of the year ring glows and fades (time goes by).
   //   first half : stay -> previous fill + green segment of the catch; switch -> net emptied
   //   second half: the net gauge shows the new content in the creature's colour
   clearScreen();
@@ -834,7 +870,8 @@ async function playTrial(zone, row, positionRow = row, guide = null) {
   const ripples = [0, 1, 2].map(() => makeImage(IMAGES.ripple, [target[0], target[1] - 0.08], [0, 0]));
   const net = makeImage(IMAGES.net, [target[0], target[1] + 0.2], [0.2, 0.2]);
   for (const stim of [...ripples, net]) stim.opacity = 0;
-  show(...ripples, makeImage(IMAGES[chosen.name], target, CREATURE_SIZE), net);
+  const glow = makeYearGlow();
+  show(glow, ...ripples, makeImage(IMAGES[chosen.name], target, CREATURE_SIZE), net);
   const firstHalf = switched
     ? drawNetGauge({ ...zone, option: optionBefore }, { net: 0 })
     : drawNetGauge({ ...zone, option: optionBefore ?? chosen.name }, { net: netBefore, increment: gained });
@@ -844,6 +881,7 @@ async function playTrial(zone, row, positionRow = row, guide = null) {
     net.opacity = Math.min(1, 2 * t);
   });
   const spreading = animate(CONFIG.catchDuration - drop, (e, t) => {
+    glow.opacity = 0.85 * Math.sin(Math.PI * Math.min(1, 1.25 * t));   // glows, then fades
     ripples.forEach((ripple, k) => {   // ring k starts at t = 0.2 k and lives 60 % of the time
       const u = Math.min(1, Math.max(0, (t - 0.2 * k) / 0.6));
       ripple.size = [0.08 + 0.34 * u, 0.025 + 0.1 * u];   // flat ellipse: the water is seen from above at an angle
@@ -856,12 +894,31 @@ async function playTrial(zone, row, positionRow = row, guide = null) {
   await spreading;
 }
 
+// Net hanging from the boom of the fishing boat (drawn in every background by tools/make_environments_boat.py
+// boat_net: 84 x 204 px centred on (849, 821) px of the 2048 x 1152 image), in norm units.
+const BOAT_NET = { pos: [849 / 1024 - 1, 1 - 821 / 576], size: [84 / 1024, 204 / 576] };
+
+/**
+ * Between two catches: the participant clicks on the net of the boat (outlined, glowing) to fish again. The
+ * instruction "Click on the net to fish again" is shown during the tutorial only.
+ */
 async function fishAgainButton(zone) {
   drawScene(zone);
   await wait(CONFIG.fishAgainDelay);
-  const button = makeWhiteButton('Fish again!', [0, 0]);
-  showButton(button);
-  await waitForClick([button.rect]);
+  if (state.phase === 'tutorial') show(makeText('Click on the net to fish again.', [0, 0.15], 0.075, 1.4, TIP_COLOUR));
+  const outline = new visual.Rect({
+    win: psychoJS.window, units: 'norm', pos: BOAT_NET.pos, width: BOAT_NET.size[0] + 0.04,
+    height: BOAT_NET.size[1] + 0.04, fillColor: WHITE, lineColor: WHITE, lineWidth: 3, opacity: 0.25,
+  });
+  show(outline);
+  const start = now();
+  const clicked = waitForClick([outline]);
+  let done = false;
+  clicked.then(() => { done = true; });
+  while (!done) {   // the outline pulses until the click
+    outline.opacity = 0.2 + 0.15 * Math.sin(2 * Math.PI * (now() - start) / 1.2);
+    await nextFrame();
+  }
 }
 
 // ======================================================================================
@@ -992,7 +1049,7 @@ async function endOfBlockScreen(zone, outcome) {
     goal_reached: ['Goal reached!', [-0.2, 0.85, -0.2]],
     abandoned: ['You left', [1, 0.45, 0.3]],
     block_limit: ['End of the day', [1, 0.6, -0.2]],
-    no_trials_remaining: ['Out of fuel', [1, 0.45, 0.3]],
+    no_trials_remaining: ['The year is over', [1, 0.45, 0.3]],
   };
   const [title, colour] = titles[outcome];
 
