@@ -1,8 +1,8 @@
 /*
  * Goal-setting fishing task (PsychoJS). Parameters: goal_task_config.js. Schedule: schedules_fmri/ (Simulation/schedule.py).
  *
- *   Session  : welcome -> instruction slides -> practice (3 days) -> comprehension quiz -> "Your fishing trip begins!"
- *              -> main task -> end
+ *   Session  : welcome -> step-by-step tutorial (slides and guided screens) -> practice (3 spots, one day each)
+ *              -> comprehension quiz -> "Your fishing trip begins!" -> main task -> end
  *   Main task: 9 fishing spots (megablocks, one background each); a spot ends after the day during which the session
  *              reaches its `ends_at_trial` (megablocks.csv). When the fuel (session trials) runs out, the game stops
  *              and the net is lost.
@@ -12,7 +12,7 @@
  *
  * URL options (testing):  ?participant=XYZ  skips the participant dialog;  ?auto=1  plays automatically;
  *   ?fast=1  shortens all durations;  ?speed=2  twice as fast;  ?megablock=N  skips the instructions, the practice
- *   and the quiz and starts at spot N;  ?quiz=1  skips the instructions and the practice (starts at the quiz);
+ *   and the quiz and starts at spot N;  ?practice=1  starts at the practice;  ?quiz=1  starts at the quiz;
  *   ?envorder=3,1,2,...  imposes the order of the backgrounds.
  *
  * Each screen is an async function that the session `await`s, so the order of the functions is the order of the task.
@@ -93,12 +93,18 @@ const IMAGES = {
   ...CONFIG.optionImages,
 };
 const backgroundFile = (environment) => `${CONFIG.environmentFolder}/${environment.background}`;
-// Instruction slides (exported from images/instructions/instructions.pptx): all but the last before the practice.
-const slidePath = (k) => `images/instructions/instructions_${String(k).padStart(2, '0')}.jpg`;
-const INSTRUCTION_SLIDES = Array.from({ length: CONFIG.instructionSlides - 1 }, (_, k) => slidePath(k));
-const START_SLIDE = slidePath(CONFIG.instructionSlides - 1);   // "Your fishing trip begins!"
-const IMAGE_FILES = [...new Set([...INSTRUCTION_SLIDES, START_SLIDE, ...Object.values(IMAGES), ...CONFIG.quiz.map((q) => q.image),
-  ...[...CONFIG.environments, CONFIG.practiceEnvironment].map(backgroundFile)])];
+// Instruction slides (exported from images/instructions/instructions.pptx), by key, in their order of appearance.
+const SLIDES = ['trip', 'creatures', 'bars', 'net', 'one_type', 'goal_1', 'goal_2', 'goal_3', 'goal_time',
+  'sell', 'leave', 'day_limit', 'spot', 'slight_1', 'slight_2', 'larger_1', 'larger_2', 'fuel', 'feelings',
+  'trend_rating', 'recap', 'switch_best', 'practice', 'start'];
+const slidePath = (key) => `images/instructions/${key}.jpg`;
+const PRACTICE_SPOTS = CONFIG.practiceSpots.map((name) => {
+  const spot = CONFIG.environments.find((environment) => environment.name === name);
+  if (!spot) throw new Error(`practice spot ${name} is not in CONFIG.environments`);
+  return spot;
+});
+const IMAGE_FILES = [...new Set([...SLIDES.map(slidePath), ...Object.values(IMAGES), ...CONFIG.quiz.map((q) => q.image),
+  ...[...CONFIG.environments, CONFIG.tutorialEnvironment].map(backgroundFile)])];
 psychoJS.start({ expName, expInfo, resources: IMAGE_FILES.map((path) => ({ name: path, path })) });
 
 // ======================================================================================
@@ -387,12 +393,14 @@ async function runSession() {
 
   await welcomeScreen();
   if (!URL_PARAMS.has('megablock')) {   // testing: ?megablock=N skips the instructions, the practice and the quiz
-    if (!URL_PARAMS.has('quiz')) {      // testing: ?quiz=1 starts at the quiz
-      for (const slide of INSTRUCTION_SLIDES) await slideScreen(slide);
+    const skipTo = URL_PARAMS.has('quiz') ? 'quiz' : URL_PARAMS.has('practice') ? 'practice' : null;   // testing
+    if (!skipTo) await runTutorial();
+    if (skipTo !== 'quiz') {
+      for (const key of ['recap', 'switch_best', 'practice']) await slideScreen(key);
       await runPractice(practiceDays);
     }
     await runQuiz();
-    await slideScreen(START_SLIDE);
+    await slideScreen('start');
   }
 
   const outcome = await runMainTask(schedule);
@@ -411,32 +419,104 @@ async function welcomeScreen() {
 }
 
 /** Instruction slide (full-screen image) with a Next button at the bottom right (the slides leave this corner free). */
-async function slideScreen(file) {
+async function slideScreen(key) {
   clearScreen();
-  show(makeImage(file, [0, 0], [2, 2]));
+  show(makeImage(slidePath(key), [0, 0], [2, 2]));
   const next = makeWhiteButton('Next', [0.82, -0.94], 0.22, 0.08);
   showButton(next);
   const { rt } = await waitForClick([next.rect]);
-  logEvent('instruction_slide', { slide: file, rt: Number(rt.toFixed(3)) });
+  logEvent('instruction_slide', { phase: state.phase, slide: key, rt: Number(rt.toFixed(3)) });
+  clearScreen();
+}
+
+// ======================================================================================
+// TUTORIAL: slides alternate with guided screens of the game at the tutorial spot (fixed amounts). During a guided
+// screen, an instruction in yellow tells what to do, and only that action is possible. Like the practice, it has its
+// own fuel and coins (restored afterwards); its data rows have phase = 'tutorial'.
+// ======================================================================================
+
+const TIP_COLOUR = new util.Color([1, 0.85, 0.3]);   // light yellow: instructions of the tutorial
+
+/** Trials of the tutorial: CONFIG.tutorialValues changing a little from one catch to the next, fixed positions. */
+function tutorialTrials(n = 20) {
+  return Array.from({ length: n }, (_, k) => {
+    const row = { test_trial_no: k + 1 };
+    CONFIG.options.forEach((name, i) => {
+      row[`${name}_val`] = CONFIG.tutorialValues[name] + Math.round(CONFIG.tutorialWiggle * Math.sin(1.7 * k + 2.1 * i));
+      [row[`${name}_choice_width`], row[`${name}_choice_height`]] = CONFIG.tutorialPositions[name];
+    });
+    return row;
+  });
+}
+
+async function runTutorial() {
+  const saved = { ...state };
+  state.phase = 'tutorial';
+  currentEnvironment = CONFIG.tutorialEnvironment;
+  const spot = { megablock: 0, environment: 0, trend: 0, environmentConfig: CONFIG.tutorialEnvironment };
+  const trials = tutorialTrials();
+  let day = 0;
+  const block = (name) => ({ block_in_megablock: ++day, block_file: `tutorial_${name}`, trials });
+  const firstCatch = (zone) => (zone.trial === 0 ? { text: 'Click on a creature to catch it.' } : null);
+
+  await slideScreen('trip');
+  // 1. catching creatures: the participant catches, catches the same creature again, then switches
+  for (const key of ['creatures', 'bars', 'net', 'one_type']) await slideScreen(key);
+  await runCatchTutorial(spot, block('catch'));
+  // 2. a whole day with a goal, up to the sale (no "keep fishing or leave?" question yet)
+  for (const key of ['goal_1', 'goal_2', 'goal_3', 'goal_time', 'sell']) await slideScreen(key);
+  await runBlock(spot, block('goal'), { guide: firstCatch, goalTip: true, noProbe: true });
+  // 3. leaving: the question comes after the second catch, and only "Leave" can be clicked
+  await slideScreen('leave');
+  await runBlock(spot, block('leave'), { guide: firstCatch, goalTip: true, forceLeave: true });
+  await slideScreen('day_limit');
+  // 4. fishing spots and their trends, fuel, end-of-day questions (slides only)
+  for (const key of ['spot', 'slight_1', 'slight_2', 'larger_1', 'larger_2', 'fuel', 'feelings', 'trend_rating']) {
+    await slideScreen(key);
+  }
+  Object.assign(state, saved);
+  logEvent('tutorial_end', {});
+}
+
+/** Guided catches without a goal: catch, catch the same creature again, then switch to another one. */
+async function runCatchTutorial(spot, block) {
+  const zone = newZone(spot, block);
+  const next = (text, allowed = null) => playTrial(zone, block.trials[zone.trial], block.trials[zone.trial], { text, allowed });
+  await next('Click on a creature to catch it.');
+  await sceneMessage(zone, 'Well done! Your catch is now in your net.');
+  await next(`Catch the ${zone.option} again.`, [zone.option]);
+  await sceneMessage(zone, 'Your net grows with each catch of the same creature.');
+  await next('Now catch a different creature.', CONFIG.options.filter((name) => name !== zone.option));
+  await sceneMessage(zone, 'Your net was emptied first,\nso it now holds only your new catch.');
+}
+
+/** The scene (background and net gauge) with a yellow instruction and a Continue button. */
+async function sceneMessage(zone, text) {
+  drawScene(zone);
+  show(makeText(text, [0, 0.15], 0.075, 1.4, TIP_COLOUR));
+  const button = makeWhiteButton('Continue', [0, -0.3], 0.35);
+  showButton(button);
+  await waitForClick([button.rect]);
   clearScreen();
 }
 
 /**
- * Practice trip: CONFIG.practiceDays days at the practice spot (stable values), played like the main task (goal
- * setting, probes) but without the end-of-day ratings. The practice has its own fuel and coins: the main task starts
- * with a full tank, 0 coins and day 1. Data rows of the practice have phase = 'practice'.
+ * Practice: one day at each of the CONFIG.practiceSpots (backgrounds of the main task), with the amounts of
+ * CONFIG.practiceDays (one increasing, one decreasing and one stable day; the `trend` column of each file is saved in
+ * the data), played like the main task (goal setting, probes) but without the end-of-day ratings. The practice has its
+ * own fuel and coins: the main task starts with a full tank, 0 coins and day 1. Data rows have phase = 'practice'.
  */
 async function runPractice(days) {
   const saved = { ...state };
   state.phase = 'practice';
-  const spot = { megablock: 0, environment: 0, trend: 0, environmentConfig: CONFIG.practiceEnvironment };
-  await newEnvironmentScreen(spot);
   for (const [k, trials] of days.entries()) {
+    const spot = { megablock: 0, environment: 0, trend: trials[0].trend ?? 0, environmentConfig: PRACTICE_SPOTS[k] };
+    await newEnvironmentScreen(spot);
     await runBlock(spot, { block_in_megablock: k + 1, block_file: CONFIG.practiceDays[k], trials });
   }
   Object.assign(state, saved);
   logEvent('practice_end', {});
-  await messageScreen('End of the practice.\n\nThe coins of the practice do not count:\nyour trip starts with 0 coins and a full tank.');
+  await messageScreen('End of the practice.\n\nThe coins of the practice do not count,\nyour trip starts with 0 coins and a full tank.');
 }
 
 // ======================================================================================
@@ -534,7 +614,8 @@ async function newEnvironmentScreen(megablock) {
     trend: megablock.trend, background: currentEnvironment.name });
   clearScreen();
   drawBackground();
-  show(makeText(state.phase === 'practice' ? 'Practice spot' : 'A new fishing spot!', [0, 0.1], 0.12));
+  show(makeText('A new fishing spot!', [0, 0.1], 0.12));
+  if (state.phase === 'practice') show(makeText('(practice)', [0, -0.08], 0.07));
   await wait(CONFIG.newEnvironmentDuration);
   clearScreen();
 }
@@ -543,9 +624,10 @@ async function newEnvironmentScreen(megablock) {
 // BLOCK: one day of fishing
 // ======================================================================================
 
-async function runBlock(megablock, block) {
+/** State of a day: net, goal, creature in the net, trials played; `info` is copied into every data row of the day. */
+function newZone(megablock, block) {
   state.blockCount++;
-  const zone = {
+  return {
     net: 0,
     goal: null,
     option: null,      // option chosen on the previous trial (null = none yet)
@@ -557,6 +639,15 @@ async function runBlock(megablock, block) {
       block: state.blockCount, block_in_megablock: block.block_in_megablock, block_file: block.block_file,
     },
   };
+}
+
+/**
+ * One day of fishing. Tutorial options: guide(zone) gives the instruction of the next catch (or null); goalTip adds
+ * an instruction to the goal setting screen; noProbe: no "keep fishing or leave?" question; forceLeave: the question
+ * comes after the second catch and only "Leave" can be clicked.
+ */
+async function runBlock(megablock, block, { guide = () => null, goalTip = false, noProbe = false, forceLeave = false } = {}) {
+  const zone = newZone(megablock, block);
 
   // New day: the scene with an empty net (same background: same fishing spot), and a Go button
   drawScene(zone);
@@ -568,23 +659,23 @@ async function runBlock(megablock, block) {
   let outcome;
   while (true) {
     // trial 2 keeps the screen positions of trial 1, seen during goal setting (values: those of trial 2)
-    await playTrial(zone, block.trials[zone.trial], block.trials[zone.trial === 1 ? 0 : zone.trial]);
+    await playTrial(zone, block.trials[zone.trial], block.trials[zone.trial === 1 ? 0 : zone.trial], guide(zone));
 
     if (zone.goal !== null && zone.net >= zone.goal) { outcome = 'goal_reached'; break; }
     if (remainingTrials() <= 0) { outcome = 'no_trials_remaining'; break; }
     if (zone.trial >= zone.limit) { outcome = 'block_limit'; break; }
 
     if (zone.trial === 1) {
-      await goalSettingScreen(zone, block.trials[0]);
-    } else if (isProbeTrial(zone)) {
-      if (await probeScreen(zone) === 'leave') { outcome = 'abandoned'; break; }
+      await goalSettingScreen(zone, block.trials[0], goalTip);
+    } else if (forceLeave ? zone.trial === 2 : !noProbe && isProbeTrial(zone)) {
+      if (await probeScreen(zone, forceLeave) === 'leave') { outcome = 'abandoned'; break; }
     } else {
       await fishAgainButton(zone);
     }
   }
 
   await endOfBlockScreen(zone, outcome);
-  if (outcome !== 'no_trials_remaining' && state.phase !== 'practice') await endOfBlockRatings(zone);
+  if (outcome !== 'no_trials_remaining' && state.phase === 'main') await endOfBlockRatings(zone);
   return outcome;
 }
 
@@ -694,8 +785,11 @@ function drawScene(zone) {
 // TRIAL
 // ======================================================================================
 
-/** One trial: values from `row`, screen positions from `positionRow` (the scheduled ones unless given). */
-async function playTrial(zone, row, positionRow = row) {
+/**
+ * One trial: values from `row`, screen positions from `positionRow` (the scheduled ones unless given). Tutorial:
+ * guide = { text, allowed }: an instruction above the creatures, and only the `allowed` creatures can be clicked.
+ */
+async function playTrial(zone, row, positionRow = row, guide = null) {
   zone.trial++;
 
   // Choice screen: the three creatures at their positions, each with its value bar.
@@ -705,11 +799,14 @@ async function playTrial(zone, row, positionRow = row) {
     return { name, pos, value: row[`${name}_val`], icon: drawCreature(name, pos, row[`${name}_val`]) };
   });
 
-  const autoChoice = () => (zone.option !== null && Math.random() < 0.7
-    ? CONFIG.options.indexOf(zone.option)
-    : Math.floor(Math.random() * 3));
-  const { index, rt } = await waitForClick(creatures.map((c) => c.icon), autoChoice);
-  const chosen = creatures[index];
+  if (guide) show(makeText(guide.text, [0, 0.12], 0.075, 1.1, TIP_COLOUR));
+  const clickable = guide?.allowed ? creatures.filter((c) => guide.allowed.includes(c.name)) : creatures;
+  const autoChoice = () => {
+    const previous = clickable.findIndex((c) => c.name === zone.option);
+    return previous >= 0 && Math.random() < 0.7 ? previous : Math.floor(Math.random() * clickable.length);
+  };
+  const { index, rt } = await waitForClick(clickable.map((c) => c.icon), autoChoice);
+  const chosen = clickable[index];
   state.trialsDone++;  // the fuel goes down when the catch is shown
 
   // Catch: switching to another creature empties the net first.
@@ -775,16 +872,26 @@ async function fishAgainButton(zone) {
 /** Coins earned for reaching a goal (shown while setting the goal, and paid when it is reached). */
 const coinsForGoal = (goal) => Math.round(goal / CONFIG.pointsPerCoin);
 
-async function goalSettingScreen(zone, row) {
+async function goalSettingScreen(zone, row, tip = false) {
   drawScene(zone);
   for (const name of CONFIG.options) {
     drawCreature(name, [row[`${name}_choice_width`], row[`${name}_choice_height`]], row[`${name}_val`]);
   }
-  show(makeText('Set your goal for today\n(click on the gauge)', [0, 0.1], 0.08));   // centre: free of creatures
-  // allowed range (imposed minimum and maximum): lighter band around the gauge
+  // no text: the allowed range of the goal (imposed minimum and maximum) is a lighter band around the gauge, outlined
+  // in white, that pulses until the first click on it (tutorial: an instruction in yellow in the centre)
+  if (tip) {
+    show(makeText('Click on the glowing band to set your goal.\nLook at the coins you would earn, then click Confirm.',
+      [0, 0.05], 0.06, 1.3, TIP_COLOUR));
+  }
   const minLength = netToLength(CONFIG.goalMin);
   const maxLength = netToLength(CONFIG.goalMax);
-  show(makeBar(GAUGE.left + minLength, GAUGE.y, maxLength - minLength, 0.13, 'white', 0.25));
+  const band = makeBar(GAUGE.left + minLength, GAUGE.y, maxLength - minLength, 0.13, 'white', 0.25);
+  const bandOutline = new visual.Rect({
+    win: psychoJS.window, units: 'norm', pos: [GAUGE.left + (minLength + maxLength) / 2, GAUGE.y],
+    width: maxLength - minLength, height: 0.13, fillColor: undefined, lineColor: WHITE, lineWidth: 3, opacity: 0.9,
+  });
+  show(band, bandOutline);
+  const pulse = () => { band.opacity = 0.32 + 0.18 * Math.sin(2 * Math.PI * (now() - start) / 1.2); };
 
   const snap = (net) => {
     const stepped = CONFIG.goalMin + Math.round((net - CONFIG.goalMin) / CONFIG.goalStep) * CONFIG.goalStep;
@@ -802,6 +909,7 @@ async function goalSettingScreen(zone, row) {
   } else {
     while (true) {
       await nextFrame();
+      if (goal === null) pulse();
       if (mouse.getPressed()[0] === 1) {
         const [x, y] = mouse.getPos();
         const onGauge = Math.abs(y - GAUGE.y) < 0.1 && x >= GAUGE.left - 0.05 && x <= GAUGE.left + CONFIG.netGaugeLength + 0.05;
@@ -809,7 +917,7 @@ async function goalSettingScreen(zone, row) {
           const newGoal = snap(lengthToNet(x - GAUGE.left));
           if (newGoal !== goal) {
             goal = newGoal;
-            if (firstChoiceRt === null) firstChoiceRt = now() - start;
+            if (firstChoiceRt === null) { firstChoiceRt = now() - start; band.opacity = 0.25; }   // the band stops pulsing
             hide(goalStims);
             // goal box and possible gain (money bag + coins earned if this goal is reached) above its end
             const labelX = Math.min(GAUGE.left + netToLength(goal), 0.86);   // stays on screen for the highest goals
@@ -840,14 +948,18 @@ async function goalSettingScreen(zone, row) {
 // PROBE (continue / leave)
 // ======================================================================================
 
-async function probeScreen(zone) {
+/** "Keep fishing or leave?" question. forceLeave (tutorial): an instruction, and only "Leave" can be clicked. */
+async function probeScreen(zone, forceLeave = false) {
   drawScene(zone);
   show(makeText('Keep fishing or leave?\nIf you leave, your net is lost.', [0, 0.35], 0.07));
+  if (forceLeave) show(makeText('This time, click Leave to see what happens.', [0, 0.08], 0.065, 1.4, TIP_COLOUR));
   const stay = makeWhiteButton('Keep fishing', [-0.35, -0.2], 0.4);
   const leave = makeWhiteButton('Leave', [0.35, -0.2], 0.4);
   showButton(stay);
   showButton(leave);
-  const { index, rt } = await waitForClick([stay.rect, leave.rect], () => (Math.random() < 0.15 ? 1 : 0));
+  const { index, rt } = forceLeave
+    ? { ...(await waitForClick([leave.rect])), index: 1 }
+    : await waitForClick([stay.rect, leave.rect], () => (Math.random() < 0.15 ? 1 : 0));
   const decision = index === 0 ? 'continue' : 'leave';
   logEvent('probe', { ...zone.info, trial_in_block: zone.trial, trial_in_session: state.trialsDone, net: zone.net, goal: zone.goal, decision, rt: Number(rt.toFixed(3)) });
   clearScreen();
@@ -980,7 +1092,7 @@ async function endScreen(outcome) {
 /** Auto mode: prints counts (main task only) in the console and the page title, to check a simulated session. */
 function printAutoSummary() {
   const practice = rows.filter((r) => r.phase === 'practice');
-  const main = rows.filter((r) => r.phase !== 'practice');
+  const main = rows.filter((r) => r.phase === 'main');
   const count = (event, key, value) => main.filter((r) => r.event === event && (key === undefined || r[key] === value)).length;
   const summary = {
     practice_trials: practice.filter((r) => r.event === 'trial').length,

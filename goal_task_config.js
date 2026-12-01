@@ -12,14 +12,20 @@ export const CONFIG = {
   // Session
   totalTrials: 400,          // the game stops when this number of trials is reached, even mid-block
 
-  // Instructions: images/instructions/instructions_00.jpg ... (1920 x 1080, exported from instructions.pptx). All but the
-  // last are shown before the practice; the last one ("Your fishing trip begins!") after it.
-  instructionSlides: 25,
-  // Practice: days played before the main task, in this order (stable values, Simulation/schedule.py
-  // export_practice_files); its fuel and coins are not counted, and there are no end-of-day ratings.
-  // Practice spot: the open sea (sky, sea and boat, no coast; tools/make_environments_boat.py open_sea).
+  // Instructions: a step-by-step tutorial (goal_task.js runTutorial) that alternates slides (images/instructions/<key>.jpg,
+  // 1920 x 1080, exported from instructions.pptx: tools/slides/make_instruction_pptx.py) and guided screens of the game.
+  // Tutorial spot: the open sea (sky, sea and boat, no coast; tools/make_environments_boat.py open_sea). The amounts of
+  // the guided screens are fixed: tutorialValues, changing a little from one catch to the next (tutorialWiggle, in
+  // points), at the same screen positions every time (tutorialPositions: [x, y] as in the schedule files).
+  tutorialEnvironment: { name: 'Tutorial spot', background: 'open_sea.png' },
+  tutorialValues: { octopus: 120, fish: 195, stingray: 85 },
+  tutorialWiggle: 8,
+  tutorialPositions: { octopus: [-0.7, -0.2], fish: [0, 0.45], stingray: [0.7, -0.2] },
+  // Practice: one day at each of three fishing spots, in this order: amounts increasing, then decreasing, then stable
+  // (Simulation/schedule.py export_practice_files), so that each spot shows one way the amounts can change. Its fuel and
+  // coins are not counted, and there are no end-of-day ratings. practiceSpots: names of CONFIG.environments.
   practiceDays: ['practice/practice_day1.csv', 'practice/practice_day2.csv', 'practice/practice_day3.csv'],
-  practiceEnvironment: { name: 'Practice spot', background: 'open_sea.png' },
+  practiceSpots: ['Countryside', 'Fishing port', 'Cliffs'],
 
   // Comprehension quiz after the practice: all answers must be correct, otherwise the quiz starts again (at most
   // quizMaxAttempts attempts; then the task goes on, and the data show it). Illustrations: images/quiz/quiz_<n>.jpg
