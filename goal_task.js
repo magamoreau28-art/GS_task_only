@@ -388,6 +388,7 @@ async function runSession() {
   const schedule = await loadSchedule();
   const practiceDays = await Promise.all(CONFIG.practiceDays.map((file) => loadCsv(`${CONFIG.scheduleDir}/${file}`)));
   assignBackgrounds(schedule);
+  await prepareYearImages();
   await imagesDownloaded();
   clearScreen();
 
@@ -695,38 +696,52 @@ function isProbeTrial(zone) {
 const VALUE_COLOUR = [-0.04, 0.9, 0.08];  // green value bars
 const YEAR_COLOUR = [1, 0.49, -0.8];  // amber yellow (distinct from the orange of the octopus net)
 // Year ring (coins panel): fills up clockwise from the top with the part of the year already gone (session trials
-// played). Radius and thickness in norm y units.
-const YEAR_RING = { pos: [0.7, 0.37], radius: 0.075, thickness: 0.028 };
-
-/**
- * Part of the year ring (annular sector) from `from` to `to` (fractions of the full turn, clockwise from the top), as a
- * filled polygon; `grow` widens it on both sides (glow). Round on screen: x is scaled by the aspect ratio of the window.
- */
-function makeRingSector(from, to, fill, opacity = 1, grow = 0) {
-  const [w, h] = psychoJS.window.size;
-  const { pos, radius, thickness } = YEAR_RING;
-  const n = Math.max(2, Math.ceil(96 * (to - from)));
-  const arc = (r) => Array.from({ length: n + 1 }, (_, k) => {
-    const angle = 2 * Math.PI * (from + (to - from) * k / n);
-    return [r * Math.sin(angle) * h / w, r * Math.cos(angle)];
-  });
-  const outer = arc(radius + grow);
-  const inner = arc(radius - thickness - grow).reverse();
-  return new visual.ShapeStim({
-    win: psychoJS.window, units: 'norm', pos, vertices: [...outer, ...inner], closeShape: true,
-    fillColor: new util.Color(fill), lineColor: new util.Color(fill), lineWidth: 0, opacity,
-  });
-}
+// played). Radius and thickness in norm y units. PsychoJS draws shapes without anti-aliasing (jagged edges), so the
+// ring is drawn as images instead: one per state of the year (0 ... totalTrials catches played), drawn at high
+// resolution on a canvas (smooth edges) by prepareYearImages() before the task starts, and scaled down on screen.
+const YEAR_RING = { pos: [0.7, 0.36], radius: 0.085, thickness: 0.03, margin: 0.02 };
+const YEAR_IMAGE_PX = 256;   // side of the ring images (pixels)
+const yearImages = [];       // yearImages[k]: the ring after k catches
 
 const yearElapsed = () => Math.min(1, state.trialsDone / CONFIG.totalTrials);
 
-/**
- * Glow at the end of the filled part of the year ring, shown during each catch (fades out), so that the progress of
- * the year is visible even though one catch adds only a small part of the ring.
- */
-function makeYearGlow() {
-  const end = yearElapsed();
-  return makeRingSector(Math.max(0, end - 0.04), Math.max(end, 0.01), 'white', 0, 0.012);
+/** Image drawn on a YEAR_IMAGE_PX canvas by draw(ctx, centre, pixels per norm y unit, mid radius, thickness). */
+async function canvasImage(draw) {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = YEAR_IMAGE_PX;
+  const ctx = canvas.getContext('2d');
+  const { radius, thickness, margin } = YEAR_RING;
+  const scale = YEAR_IMAGE_PX / (2 * (radius + margin));
+  draw(ctx, YEAR_IMAGE_PX / 2, scale, (radius - thickness / 2) * scale, thickness * scale);
+  const image = new Image();
+  image.src = canvas.toDataURL('image/png');
+  await image.decode();
+  return image;
+}
+
+async function prepareYearImages() {
+  const amber = `rgb(${YEAR_COLOUR.map((c) => Math.round((c + 1) * 127.5)).join(',')})`;
+  const top = -Math.PI / 2;
+  for (let k = 0; k <= CONFIG.totalTrials; k++) {
+    yearImages[k] = await canvasImage((ctx, c, scale, r, width) => {
+      ctx.lineWidth = width;
+      ctx.strokeStyle = 'rgba(0, 0, 0, 0.4)';   // track of the whole year
+      ctx.beginPath(); ctx.arc(c, c, r, 0, 2 * Math.PI); ctx.stroke();
+      if (k > 0) {                              // part of the year already gone
+        ctx.strokeStyle = amber;
+        ctx.beginPath(); ctx.arc(c, c, r, top, top + 2 * Math.PI * k / CONFIG.totalTrials); ctx.stroke();
+      }
+    });
+  }
+}
+
+/** Image stimulus of the year ring panel (size: the canvas covers the ring and its margin; round on screen). */
+function makeYearImage(image) {
+  const [w, h] = psychoJS.window.size;
+  const side = 2 * (YEAR_RING.radius + YEAR_RING.margin);
+  return new visual.ImageStim({
+    win: psychoJS.window, image, pos: YEAR_RING.pos, size: [side * h / w, side], units: 'norm', interpolate: true,
+  });
 }
 const GAUGE = { left: -0.8, y: -0.85, height: 0.06, goalHeight: 0.07 };
 const netToLength = (net) => Math.min(net, CONFIG.netGaugeMax) / CONFIG.netGaugeMax * CONFIG.netGaugeLength;
@@ -738,13 +753,11 @@ function drawBackground(withPanel = true) {
   if (!withPanel) return;
   // coins and year in a dark panel, just below the coast band (top right). The trip lasts one year: the ring fills up
   // clockwise with the proportion of the session's trials already played, and is complete when they run out.
-  const elapsed = yearElapsed();
-  show(makePanel([0.79, 0.435], 0.36, 0.32, 0.3),
-    makeImage(IMAGES.bag, [0.7, 0.52], [0.07, 0.13]),
-    makeText(String(state.coins), [0.8, 0.52], 0.09),
-    makeRingSector(0, 1, 'black', 0.4),
-    makeText('Year', [0.84, 0.37], 0.065));
-  if (elapsed > 0) show(makeRingSector(0, elapsed, YEAR_COLOUR));
+  show(makePanel([0.79, 0.435], 0.36, 0.34, 0.3),
+    makeImage(IMAGES.bag, [0.7, 0.53], [0.07, 0.13]),
+    makeText(String(state.coins), [0.8, 0.53], 0.09),
+    makeYearImage(yearImages[Math.min(state.trialsDone, CONFIG.totalTrials)]),
+    makeText('Year', [0.85, 0.36], 0.065));
 }
 
 /** Goal box of the net gauge: dark box with a white outline, from the start of the gauge to the goal. */
@@ -843,7 +856,7 @@ async function playTrial(zone, row, positionRow = row, guide = null) {
   };
   const { index, rt } = await waitForClick(clickable.map((c) => c.icon), autoChoice);
   const chosen = clickable[index];
-  state.trialsDone++;  // the year ring advances when the catch is shown (with a glow at its end)
+  state.trialsDone++;  // the year ring advances when the catch is shown
 
   // Catch: switching to another creature empties the net first.
   const switched = zone.option !== null && chosen.name !== zone.option;
@@ -861,7 +874,7 @@ async function playTrial(zone, row, positionRow = row, guide = null) {
   });
 
   // Catch animation (CONFIG.catchDuration): a net drops onto the chosen creature; where it lands, soft ripples spread
-  // on the water, one after the other, and fade. Meanwhile, the end of the year ring glows and fades (time goes by).
+  // on the water, one after the other, and fade.
   //   first half : stay -> previous fill + green segment of the catch; switch -> net emptied
   //   second half: the net gauge shows the new content in the creature's colour
   clearScreen();
@@ -870,8 +883,7 @@ async function playTrial(zone, row, positionRow = row, guide = null) {
   const ripples = [0, 1, 2].map(() => makeImage(IMAGES.ripple, [target[0], target[1] - 0.08], [0, 0]));
   const net = makeImage(IMAGES.net, [target[0], target[1] + 0.2], [0.2, 0.2]);
   for (const stim of [...ripples, net]) stim.opacity = 0;
-  const glow = makeYearGlow();
-  show(glow, ...ripples, makeImage(IMAGES[chosen.name], target, CREATURE_SIZE), net);
+  show(...ripples, makeImage(IMAGES[chosen.name], target, CREATURE_SIZE), net);
   const firstHalf = switched
     ? drawNetGauge({ ...zone, option: optionBefore }, { net: 0 })
     : drawNetGauge({ ...zone, option: optionBefore ?? chosen.name }, { net: netBefore, increment: gained });
@@ -881,7 +893,6 @@ async function playTrial(zone, row, positionRow = row, guide = null) {
     net.opacity = Math.min(1, 2 * t);
   });
   const spreading = animate(CONFIG.catchDuration - drop, (e, t) => {
-    glow.opacity = 0.85 * Math.sin(Math.PI * Math.min(1, 1.25 * t));   // glows, then fades
     ripples.forEach((ripple, k) => {   // ring k starts at t = 0.2 k and lives 60 % of the time
       const u = Math.min(1, Math.max(0, (t - 0.2 * k) / 0.6));
       ripple.size = [0.08 + 0.34 * u, 0.025 + 0.1 * u];   // flat ellipse: the water is seen from above at an angle
