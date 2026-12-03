@@ -1313,7 +1313,7 @@ async function sliderScreen(title, items, autoValue) {
   // and an image of a disc is drawn at its place instead (RATING style: x = (rating - first tick) / range - 0.5 of the
   // slider width)
   const [w, h] = psychoJS.window.size;
-  const markerSide = 0.075;
+  const markerSide = 0.045;   // small, so that a change of position is easy to see
   const markers = sliders.map((slider) => {
     const marker = makeImage(IMAGES.sliderMarker, [0, -2], [markerSide * h / w, markerSide]);
     show(marker);
@@ -1332,7 +1332,7 @@ async function sliderScreen(title, items, autoValue) {
     // so that they always stay on top (cheap: no new texture, only the position and size are set again)
     markers[i]._needUpdate = true;
   });
-  const button = makeWhiteButton(spaceLabel('Confirm'), [0, -0.82], 0.42, 0.1);
+  const button = makeWhiteButton('Confirm', [0, -0.82], 0.42, 0.1);
   showButton(button);
   const start = now();
   if (AUTO) {
