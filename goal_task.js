@@ -95,13 +95,14 @@ const IMAGES = {
   leave: 'images/icons/leave.png',       // Leave
   check: 'images/icons/check.png',       // Confirm (goal)
   pin: 'images/icons/pin.png',           // new fishing spot
+  sliderMarker: 'images/icons/slider_marker.png',   // smooth round cursor of the rating sliders
   netGlow: 'images/net_glow.png',        // glow on the net of the fishing boat (fish again / keep fishing)
   ...CONFIG.optionImages,
 };
 const backgroundFile = (environment) => `${CONFIG.environmentFolder}/${environment.background}`;
 // Instruction slides (exported from images/instructions/instructions.pptx), by key, in their order of appearance.
 const SLIDES = ['trip', 'creatures', 'bars', 'net', 'one_type', 'slight_1', 'slight_2', 'larger_1', 'larger_2',
-  'switch_best', 'goal_1', 'goal_2', 'goal_3', 'goal_time', 'sell', 'leave', 'day_limit', 'spot', 'trip_time', 'feelings',
+  'switch_best', 'goal_1', 'goal_2', 'goal_3', 'goal_time', 'trip_time', 'sell', 'leave', 'day_limit', 'spot', 'feelings',
   'trend_rating', 'recap', 'practice', 'start'];
 const slidePath = (key) => `images/instructions/${key}.jpg`;
 const PRACTICE_SPOTS = CONFIG.practiceSpots.map((name) => {
@@ -231,7 +232,19 @@ function makeIconButton(icon, pos, side = 0.2) {
     opacity: 0,
   });
   rect.hover = { image, size };
+  rect.press = () => pressImage(image, size);
   return { rect, parts: [image] };
+}
+
+/**
+ * Label of a button that Space also presses: "(Space)" is added only the first time this button appears (it is then
+ * known), e.g. "Next (Space)" on the first slide, then "Next".
+ */
+const spaceHintShown = new Set();
+function spaceLabel(label) {
+  if (spaceHintShown.has(label)) return label;
+  spaceHintShown.add(label);
+  return `${label} (Space)`;
 }
 
 /** Next button of the instructions (bottom right of the slides): solid white, black "Next" with an arrow. */
@@ -241,7 +254,7 @@ function makeNextButton() {
     win: psychoJS.window, units: 'norm', pos, width: 0.26, height: 0.1, fillColor: WHITE,
     lineColor: new util.Color('black'), lineWidth: 2, opacity: 1,
   });
-  return { rect, parts: [makeText('Next (Space)', pos, 0.055, 1, new util.Color('black'))] };
+  return { rect, parts: [makeText(spaceLabel('Next'), pos, 0.055, 1, new util.Color('black'))] };
 }
 
 function showButton(button) { show(button.rect, ...(button.parts ?? [button.text])); }
@@ -252,6 +265,8 @@ function showButton(button) { show(button.rect, ...(button.parts ?? [button.text
 const KEY = { space: 'space', left: 'ArrowLeft', up: 'ArrowUp', right: 'ArrowRight' };
 const keyQueue = [];
 window.addEventListener('keydown', (event) => {
+  // some keydown events have no key (browser autofill, password managers, extensions): ignored
+  if (typeof event.key !== 'string' || event.key === '') return;
   const key = event.key === ' ' ? KEY.space : event.key.length === 1 ? event.key.toLowerCase() : event.key;
   if (key === KEY.space || key.startsWith('Arrow')) event.preventDefault();   // no scrolling of the page
   if (event.repeat && !key.startsWith('Arrow')) return;   // holding Space does not skip screens (arrows repeat: goal)
@@ -278,7 +293,7 @@ async function waitForClick(targets, autoChoice = () => 0, keys = []) {
     await nextFrame();
     for (const key of takeKeys()) {
       const index = keys.findIndex((list) => list?.includes(key));
-      if (index >= 0) return { index, rt: now() - start, input: 'keyboard' };
+      if (index >= 0) return pressed(targets[index], { index, rt: now() - start, input: 'keyboard' });
     }
     for (const target of targets) {
       if (target.hover) {                // icon buttons grow a little under the mouse
@@ -290,13 +305,30 @@ async function waitForClick(targets, autoChoice = () => 0, keys = []) {
         }
       }
     }
-    const pressed = mouse.getPressed()[0] === 1;
-    if (pressed && !wasPressed) {
+    const down = mouse.getPressed()[0] === 1;
+    if (down && !wasPressed) {
       const index = targets.findIndex((target) => target.contains(mouse));
-      if (index >= 0) return { index, rt: now() - start, input: 'mouse' };
+      if (index >= 0) return pressed(targets[index], { index, rt: now() - start, input: 'mouse' });
     }
-    wasPressed = pressed;
+    wasPressed = down;
   }
+}
+
+/**
+ * Press animation of the chosen target, when it has one (target.press: icon buttons and the net), like a button being
+ * pushed; then returns `result` (its rt is the time of the choice, before the animation).
+ */
+async function pressed(target, result) {
+  if (target?.press) await target.press();
+  return result;
+}
+
+/** Press animation of an image: it shrinks quickly, then springs back to its size (about 0.25 s). */
+function pressImage(image, size) {
+  return animate(0.25, (e, t) => {
+    const k = t < 0.4 ? 1 - 0.2 * (t / 0.4) : 0.8 + 0.2 * Math.sin((Math.PI / 2) * (t - 0.4) / 0.6) + 0.06 * Math.sin(Math.PI * (t - 0.4) / 0.6);
+    image.size = [size[0] * k, size[1] * k];
+  });
 }
 
 /** Waits for a click anywhere on the screen or Space (a button already held when the screen appears is ignored). */
@@ -315,14 +347,10 @@ async function waitForAnyClick() {
 }
 
 /** Text on the plain sea and one button. */
-async function messageScreen(text, buttonLabel = 'Continue (Space)', { size = 0.07, highlight = null } = {}) {
+async function messageScreen(text, buttonLabel = spaceLabel('Continue'), size = 0.08) {
   clearScreen();
   drawBackgroundImage(IMAGES.plainSea);
-  if (highlight) {   // a key message, bigger and in the tip colour, below the text
-    show(makeText(text, [0, 0.3], size, 1.8), makeText(highlight, [0, -0.08], size * 1.25, 1.8, TIP_COLOUR));
-  } else {
-    show(makeText(text, [0, 0.15], size, 1.8));
-  }
+  show(makeText(text, [0, 0.15], size, 1.7));
   const button = makeWhiteButton(buttonLabel, [0, -0.5], 0.45);
   showButton(button);
   await waitForClick([button.rect], undefined, [[KEY.space]]);
@@ -505,8 +533,7 @@ async function welcomeScreen() {
   clearScreen();
   drawBackgroundImage(IMAGES.plainSea);
   show(makeText('Welcome to the study', [0, 0.2], 0.12),
-    makeText('Press Space to start the fishing game', [0, -0.1], 0.07),
-    makeText('You play with the keyboard: Space to continue, the arrow keys to choose.', [0, -0.35], 0.055, 1.6));
+    makeText('Press Space to start the fishing game', [0, -0.1], 0.07));
   const rt = await waitForAnyClick();
   logEvent('welcome', { rt: Number(rt.toFixed(3)) });
   clearScreen();
@@ -529,7 +556,7 @@ async function slideScreen(key) {
 // own trip time and coins (restored afterwards); its data rows have phase = 'tutorial'.
 // ======================================================================================
 
-const TIP_COLOUR = new util.Color([1, 0.85, 0.3]);   // light yellow: instructions of the tutorial
+const TIP_COLOUR = new util.Color([1, 0.85, 0.3]);   // light yellow: only for what to do with the keyboard
 
 /** Trials of the tutorial: CONFIG.tutorialValues changing a little from one catch to the next, fixed positions. */
 function tutorialTrials(n = 20) {
@@ -560,15 +587,16 @@ async function runTutorial() {
     await slideScreen(key);
   }
   await runCatchTutorial(spot, block('catch'));
-  // 2. a whole day with a goal, up to the sale (no "keep fishing or leave?" question yet)
-  for (const key of ['goal_1', 'goal_2', 'goal_3', 'goal_time', 'sell']) await slideScreen(key);
+  // 2. a whole day with a goal, up to the sale (no "keep fishing or leave?" question yet); the trip time (ring) comes
+  // right after "each catch takes time", so that the cost of a bigger goal is clear before the guided day
+  for (const key of ['goal_1', 'goal_2', 'goal_3', 'goal_time', 'trip_time', 'sell']) await slideScreen(key);
   await runBlock(spot, block('goal'), { guide: firstCatch, goalTip: true, noProbe: true });
   // 3. leaving: the question comes after the second catch, and only "Leave" can be clicked
   await slideScreen('leave');
   await runBlock(spot, block('leave'), { guide: firstCatch, goalTip: true, forceLeave: true });
   await slideScreen('day_limit');
-  // 4. fishing spots and their trends, the trip time, end-of-day questions (slides only)
-  for (const key of ['spot', 'trip_time', 'feelings', 'trend_rating']) await slideScreen(key);
+  // 4. fishing spots and their trends, end-of-day questions (slides only)
+  for (const key of ['spot', 'feelings', 'trend_rating']) await slideScreen(key);
   Object.assign(state, saved);
   logEvent('tutorial_end', {});
 }
@@ -587,11 +615,11 @@ async function runCatchTutorial(spot, block) {
   await sceneMessage(zone, 'Your net was emptied first,\nso it now holds only your new catch.');
 }
 
-/** The scene (background and net gauge) with a yellow instruction and a Continue button. */
+/** The scene (background and net gauge) with a message (white: information) and a Continue button. */
 async function sceneMessage(zone, text) {
   drawScene(zone);
-  show(makeText(text, [0, 0.15], 0.075, 1.4, TIP_COLOUR));
-  const button = makeWhiteButton('Continue (Space)', [0, -0.3], 0.45);
+  show(makeText(text, [0, 0.15], 0.075, 1.4));
+  const button = makeWhiteButton(spaceLabel('Continue'), [0, -0.3], 0.45);
   showButton(button);
   await waitForClick([button.rect], undefined, [[KEY.space]]);
   clearScreen();
@@ -613,8 +641,7 @@ async function runPractice(days) {
   }
   Object.assign(state, saved);
   logEvent('practice_end', {});
-  await messageScreen('End of the practice.\n\nThe coins of the practice do not count.', undefined,
-    { size: 0.09, highlight: 'Your real fishing trip starts\nwith 0 coins.' });
+  await messageScreen('End of the practice.\n\nThe coins of the practice do not count:\nyour real fishing trip starts with 0 coins.');
 }
 
 // ======================================================================================
@@ -624,8 +651,7 @@ async function runPractice(days) {
 // ======================================================================================
 
 async function runQuiz() {
-  await messageScreen('Before starting your real fishing trip,\nplease answer a few questions about the game.', 'Start (Space)',
-    { size: 0.09, highlight: 'Then the real game starts, with 0 coins.' });
+  await messageScreen('Before starting your fishing trip,\nplease answer a few questions about the game.', 'Start');
   for (let attempt = 1; attempt <= CONFIG.quizMaxAttempts; attempt++) {
     let allCorrect = true;
     for (const question of CONFIG.quiz) allCorrect = (await quizQuestion(question, attempt)) && allCorrect;
@@ -869,11 +895,11 @@ function drawBackground(withPanel = true) {
 }
 
 /** Goal box of the net gauge: dark box with a white outline, from the start of the gauge to the goal. */
-function makeGoalBox(goal) {
+function makeGoalBox(goal, opacity = 0.6) {
   return new visual.Rect({
     win: psychoJS.window, units: 'norm', pos: [GAUGE.left + netToLength(goal) / 2, GAUGE.y],
     width: netToLength(goal), height: GAUGE.goalHeight,
-    fillColor: new util.Color([-0.7, -0.7, -0.7]), lineColor: WHITE, lineWidth: 3, opacity: 0.6,
+    fillColor: new util.Color([-0.7, -0.7, -0.7]), lineColor: WHITE, lineWidth: 3, opacity,
   });
 }
 
@@ -1022,7 +1048,7 @@ const NET_GLOW = { pos: [849 / 1024 - 1, 1 - 826 / 576], size: [160 / 1024, 260 
 
 /**
  * The net of the fishing boat as a button: a glow on the net itself (pulsing until the click) and an invisible
- * clickable area over the net. Returns { target, pulse(start) }.
+ * clickable area over the net. Returns { target, pulse(start), still() } (still: a steady glow, no pulsing).
  */
 function makeNetButton() {
   const glow = makeImage(IMAGES.netGlow, NET_GLOW.pos, NET_GLOW.size);
@@ -1031,7 +1057,12 @@ function makeNetButton() {
     height: BOAT_NET.size[1] + 0.03, fillColor: WHITE, lineWidth: 0, opacity: 0,
   });
   show(glow, target);
-  return { target, pulse: (start) => { glow.opacity = 0.6 + 0.4 * Math.sin(2 * Math.PI * (now() - start) / 1.2); } };
+  target.press = () => { glow.opacity = 1; return pressImage(glow, NET_GLOW.size); };
+  return {
+    target,
+    pulse: (start) => { glow.opacity = 0.6 + 0.4 * Math.sin(2 * Math.PI * (now() - start) / 1.2); },
+    still: () => { glow.opacity = 0.8; },
+  };
 }
 
 /** Waits for a click on one of `targets` while `onFrame` runs at every frame (animations). */
@@ -1080,12 +1111,17 @@ async function goalSettingScreen(zone, row, tip = false) {
   }
   const minLength = netToLength(CONFIG.goalMin);
   const maxLength = netToLength(CONFIG.goalMax);
-  const band = makeBar(GAUGE.left + minLength, GAUGE.y, maxLength - minLength, 0.13, 'white', 0.25);
-  const bandOutline = new visual.Rect({
-    win: psychoJS.window, units: 'norm', pos: [GAUGE.left + (minLength + maxLength) / 2, GAUGE.y],
-    width: maxLength - minLength, height: 0.13, fillColor: undefined, lineColor: WHITE, lineWidth: 3, opacity: 0.9,
-  });
-  show(band, bandOutline);
+  // the band and its outline; made again (not changed) when it stops pulsing: PsychoJS puts a stimulus that changes
+  // back on top of the others, which would put the band over the goal
+  const makeBand = (opacity) => [
+    makeBar(GAUGE.left + minLength, GAUGE.y, maxLength - minLength, 0.13, 'white', opacity),
+    new visual.Rect({
+      win: psychoJS.window, units: 'norm', pos: [GAUGE.left + (minLength + maxLength) / 2, GAUGE.y],
+      width: maxLength - minLength, height: 0.13, fillColor: undefined, lineColor: WHITE, lineWidth: 3, opacity: 0.9,
+    })];
+  let bandStims = makeBand(0.25);
+  const band = bandStims[0];
+  show(...bandStims);
   const pulse = () => { band.opacity = 0.32 + 0.18 * Math.sin(2 * Math.PI * (now() - start) / 1.2); };
 
   const snap = (net) => {
@@ -1103,14 +1139,19 @@ async function goalSettingScreen(zone, row, tip = false) {
   const setGoal = (newGoal) => {
     if (newGoal === goal) return;
     goal = newGoal;
-    if (firstChoiceRt === null) { firstChoiceRt = now() - start; band.opacity = 0.25; }   // the band stops pulsing
     hide(goalStims);
+    if (firstChoiceRt === null) {   // the band stops pulsing: a new still band, below the goal shown just after
+      firstChoiceRt = now() - start;
+      hide(bandStims);
+      bandStims = makeBand(0.25);
+      show(...bandStims);
+    }
     // goal box and possible gain (money bag + coins earned if this goal is reached) above its end
     const labelX = Math.min(GAUGE.left + netToLength(goal), 0.86);   // stays on screen for the highest goals
-    goalStims = [makeGoalBox(goal),
+    goalStims = [makeGoalBox(goal, 1),   // opaque while it is set: clearly on top of the band of possible goals
       makeImage(IMAGES.bag, [labelX - 0.04, GAUGE.y + 0.13], [0.06, 0.107]),
       makeText(`+ ${coinsForGoal(goal)}`, [labelX + 0.045, GAUGE.y + 0.13], 0.06, 0.3, GAIN_COLOUR)];
-    show(...goalStims);
+    show(...goalStims);   // new stimuli are drawn on top: the goal is above the band
   };
 
   if (AUTO) {
@@ -1153,10 +1194,12 @@ async function goalSettingScreen(zone, row, tip = false) {
       if (button !== null && mouse.getPressed()[0] === 1 && button.rect.contains(mouse)) { input = 'mouse'; break; }
     }
   }
+  const rt = now() - start;                  // time of the confirmation (before the press animation)
+  if (button !== null) await button.rect.press();
   zone.goal = goal;
   logEvent('goal_setting', {
     ...zone.info, trial_in_block: zone.trial, trial_in_session: state.trialsDone, net: zone.net, goal: zone.goal,
-    goal_first_click_rt: firstChoiceRt === null ? null : Number(firstChoiceRt.toFixed(3)), rt: Number((now() - start).toFixed(3)),
+    goal_first_click_rt: firstChoiceRt === null ? null : Number(firstChoiceRt.toFixed(3)), rt: Number(rt.toFixed(3)),
     goal_start: goalStart, input,
   });
   clearScreen();
@@ -1170,17 +1213,17 @@ async function goalSettingScreen(zone, row, tip = false) {
 async function probeScreen(zone, forceLeave = false) {
   drawScene(zone);
   show(makeText('Keep fishing or leave?', [0, 0.35], 0.07));
-  if (forceLeave) show(makeText('This time, press \u2192 to leave and see what happens.', [0, 0.12], 0.065, 1.4, TIP_COLOUR));
-  // keep fishing: click on the net of the boat (it glows, as when fishing again); leave: the boat sailing away
+  if (forceLeave) show(makeText('This time, press \u2794 to leave and see what happens.', [0, 0.12], 0.065, 1.4, TIP_COLOUR));
+  // keep fishing: click on the net of the boat; leave: the boat sailing away. The net glows steadily (highlighted on
+  // the boat, but not pulsing, so that it does not draw the eye more than the leave icon)
   const net = makeNetButton();
-  const leave = makeIconButton('leave', [0.5, -0.3], 0.28);
+  net.still();
+  const leave = makeIconButton('leave', [0.5, -0.3], 0.8);   // about the size of the net
   showButton(leave);
-  const start = now();
   // keyboard: Space = keep fishing (as to fish again), right arrow = leave (the arrow of the icon)
   const { index, rt, input } = forceLeave
-    ? { ...(await waitForClickAnimated([leave.rect], () => net.pulse(start), undefined, [[KEY.right]])), index: 1 }
-    : await waitForClickAnimated([net.target, leave.rect], () => net.pulse(start), () => (Math.random() < 0.15 ? 1 : 0),
-      [[KEY.space], [KEY.right]]);
+    ? { ...(await waitForClick([leave.rect], undefined, [[KEY.right]])), index: 1 }
+    : await waitForClick([net.target, leave.rect], () => (Math.random() < 0.15 ? 1 : 0), [[KEY.space], [KEY.right]]);
   const decision = index === 0 ? 'continue' : 'leave';
   logEvent('probe', { ...zone.info, trial_in_block: zone.trial, trial_in_session: state.trialsDone, net: zone.net, goal: zone.goal, decision, rt: Number(rt.toFixed(3)), input });
   clearScreen();
@@ -1242,7 +1285,7 @@ async function endOfBlockScreen(zone, outcome) {
     show(...result);
     await wait(CONFIG.outcomeMinDuration);
   }
-  const button = makeWhiteButton('Continue (Space)', [0, -0.5], 0.45);
+  const button = makeWhiteButton(spaceLabel('Continue'), [0, -0.5], 0.45);
   showButton(button);
   await waitForClick([button.rect], undefined, [[KEY.space]]);
   clearScreen();
@@ -1266,7 +1309,30 @@ async function sliderScreen(title, items, autoValue) {
     show(slider);
     return slider;
   });
-  const button = makeWhiteButton('Confirm (Space)', [0, -0.82], 0.42, 0.1);
+  // smooth round cursors: PsychoJS draws the slider marker without antialiasing (pixelated circle), so it is hidden
+  // and an image of a disc is drawn at its place instead (RATING style: x = (rating - first tick) / range - 0.5 of the
+  // slider width)
+  const [w, h] = psychoJS.window.size;
+  const markerSide = 0.075;
+  const markers = sliders.map((slider) => {
+    const marker = makeImage(IMAGES.sliderMarker, [0, -2], [markerSide * h / w, markerSide]);
+    show(marker);
+    return marker;
+  });
+  const moveMarkers = () => sliders.forEach((slider, i) => {
+    if (slider._marker) slider._marker.alpha = 0;   // the pixelated marker of PsychoJS
+    const rating = slider.markerPos;
+    const item = items[i];
+    const [first, last] = [item.ticks[0], item.ticks[item.ticks.length - 1]];
+    markers[i].pos = rating === undefined || rating === null
+      ? [0, -2]   // off screen until the slider is used
+      : [((rating - first) / (last - first) - 0.5) * 1.0, item.y];
+    // PsychoJS puts a stimulus that changed back on top of the screen (Window._refresh): a slider that is clicked or
+    // dragged would come over the disc. The discs (after the sliders in the draw list) are re-added at every frame,
+    // so that they always stay on top (cheap: no new texture, only the position and size are set again)
+    markers[i]._needUpdate = true;
+  });
+  const button = makeWhiteButton(spaceLabel('Confirm'), [0, -0.82], 0.42, 0.1);
   showButton(button);
   const start = now();
   if (AUTO) {
@@ -1275,7 +1341,7 @@ async function sliderScreen(title, items, autoValue) {
     return { ratings: items.map((item) => autoValue(item)), rt: now() - start };
   }
   while (true) {
-    await waitForClick([button.rect], undefined, [[KEY.space]]);
+    await waitForClickAnimated([button.rect], moveMarkers, undefined, [[KEY.space]]);
     const ratings = sliders.map((slider) => slider.getRating());
     if (ratings.every((r) => r !== undefined)) { clearScreen(); return { ratings, rt: now() - start }; }
   }
@@ -1305,7 +1371,7 @@ async function endOfBlockRatings(zone) {
 async function endScreen(outcome) {
   logEvent('session_end', { outcome, trials: state.trialsDone, blocks: state.blockCount, coins: state.coins });
   if (AUTO) printAutoSummary();
-  await messageScreen(`Thank you!\n\nYou earned ${state.coins} coins in total.`, 'Finish (Space)');
+  await messageScreen(`Thank you!\n\nYou earned ${state.coins} coins in total.`, 'Finish');
   sessionStatus = 'finished';
   await psychoJS.quit({ message: 'Your data have been saved.', isCompleted: true });
 }
