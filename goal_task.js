@@ -315,10 +315,14 @@ async function waitForAnyClick() {
 }
 
 /** Text on the plain sea and one button. */
-async function messageScreen(text, buttonLabel = 'Continue (Space)') {
+async function messageScreen(text, buttonLabel = 'Continue (Space)', { size = 0.07, highlight = null } = {}) {
   clearScreen();
   drawBackgroundImage(IMAGES.plainSea);
-  show(makeText(text, [0, 0.15], 0.07));
+  if (highlight) {   // a key message, bigger and in the tip colour, below the text
+    show(makeText(text, [0, 0.3], size, 1.8), makeText(highlight, [0, -0.08], size * 1.25, 1.8, TIP_COLOUR));
+  } else {
+    show(makeText(text, [0, 0.15], size, 1.8));
+  }
   const button = makeWhiteButton(buttonLabel, [0, -0.5], 0.45);
   showButton(button);
   await waitForClick([button.rect], undefined, [[KEY.space]]);
@@ -341,10 +345,31 @@ function logEvent(event, fields) {
 // Schedule
 // ======================================================================================
 
+/** Fetches a text file, trying again a few times (a network hiccup must not stop the whole session). */
+async function fetchText(path, attempts = 4) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      const response = await fetch(path);
+      if (!response.ok) throw new Error(`cannot load ${path} (${response.status})`);
+      return await response.text();
+    } catch (error) {
+      if (attempt >= attempts) throw new Error(`cannot load ${path}: ${error.message}`);
+      await new Promise((resolve) => setTimeout(resolve, 500 * attempt));
+    }
+  }
+}
+
+/** Runs `task` on every item, at most `limit` at a time; results in the order of `items`. */
+async function mapLimited(items, limit, task) {
+  const results = new Array(items.length);
+  let next = 0;
+  const worker = async () => { while (next < items.length) { const i = next++; results[i] = await task(items[i]); } };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return results;
+}
+
 async function loadCsv(path) {
-  const response = await fetch(path);
-  if (!response.ok) throw new Error(`cannot load ${path}`);
-  const [header, ...lines] = (await response.text()).trim().split(/\r?\n/);
+  const [header, ...lines] = (await fetchText(path)).trim().split(/\r?\n/);
   const keys = header.split(',');
   return lines.map((line) => {
     const cells = line.split(',');
@@ -359,7 +384,7 @@ async function loadSchedule() {
   const dir = CONFIG.scheduleDir;
   const megablocks = await loadCsv(`${dir}/megablocks.csv`);
   const index = await loadCsv(`${dir}/block_index.csv`);
-  const trials = await Promise.all(index.map((entry) => loadCsv(`${dir}/${entry.block_file}`)));
+  const trials = await mapLimited(index, 8, (entry) => loadCsv(`${dir}/${entry.block_file}`));
   index.forEach((entry, i) => { entry.trials = trials[i]; });
   return megablocks.map((mb) => ({
     ...mb,
@@ -588,7 +613,8 @@ async function runPractice(days) {
   }
   Object.assign(state, saved);
   logEvent('practice_end', {});
-  await messageScreen('End of the practice.\n\nThe coins of the practice do not count,\nyour trip starts now, with 0 coins.');
+  await messageScreen('End of the practice.\n\nThe coins of the practice do not count.', undefined,
+    { size: 0.09, highlight: 'Your real fishing trip starts\nwith 0 coins.' });
 }
 
 // ======================================================================================
@@ -598,7 +624,8 @@ async function runPractice(days) {
 // ======================================================================================
 
 async function runQuiz() {
-  await messageScreen('Before starting your fishing trip,\nplease answer a few questions about the game.', 'Start (Space)');
+  await messageScreen('Before starting your real fishing trip,\nplease answer a few questions about the game.', 'Start (Space)',
+    { size: 0.09, highlight: 'Then the real game starts, with 0 coins.' });
   for (let attempt = 1; attempt <= CONFIG.quizMaxAttempts; attempt++) {
     let allCorrect = true;
     for (const question of CONFIG.quiz) allCorrect = (await quizQuestion(question, attempt)) && allCorrect;
@@ -622,7 +649,7 @@ async function quizQuestion(question, attempt) {
     fillColor: WHITE, lineColor: WHITE, lineWidth: 0,
   }), makeImage(question.image, [0.45, 0.45], [1, 1]),
   makeText(question.question, [-0.55, 0.45], 0.08, 0.85),
-  makeText('Press A, B or C to answer.', [-0.55, 0.04], 0.05, 0.85, TIP_COLOUR));
+  makeText('Press A, B or C to answer.', [-0.55, 0.03], 0.075, 0.85, TIP_COLOUR));
   const boxes = question.answers.map((answer, k) => {
     const pos = [0, -0.26 - 0.235 * k];
     const box = new visual.Rect({
