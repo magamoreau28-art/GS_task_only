@@ -6,17 +6,16 @@
  *   Main task: 9 fishing spots (megablocks, one background each); a spot ends after the day during which the session
  *              reaches its `ends_at_trial` (megablocks.csv). When the trip time (session trials) is over, the game stops
  *              and the net is lost.
- *   Day      : (block) trial 1 (free choice) -> goal setting -> trials, with a "keep fishing or leave?" probe after
- *              trial 3, 5, 7... -> end of the day (goal reached / left / 20-catch limit) -> end-of-day ratings.
- *   Trial    : choice screen -> catch (the net grows; it is emptied first if the creature changed) -> click on the
- *              net of the boat to fish again.
+ *   Day      : (block) trial 1 -> goal setting -> trials, with a "keep fishing or leave?" probe after trial 3, 5,
+ *              7... -> end of the day (goal reached / left / 20-catch limit) -> end-of-day ratings.
+ *   Trial    : choice screen -> catch (the net is emptied first if the creature changed) -> fish again.
  *
  * URL options (testing):  ?participant=XYZ  skips the participant dialog;  ?auto=1  plays automatically;
  *   ?fast=1  shortens all durations;  ?speed=2  twice as fast;  ?megablock=N  skips the instructions, the practice
  *   and the quiz and starts at spot N;  ?practice=1  starts at the practice;  ?quiz=1  starts at the quiz;
  *   ?envorder=3,1,2,...  imposes the order of the backgrounds.
  *
- * Each screen is an async function that the session `await`s, so the order of the functions is the order of the task.
+ * Each screen is an async function awaited by runSession, in the order of the task.
  */
 
 import { core, util, visual } from './lib/psychojs-2024.1.0.js';
@@ -27,9 +26,9 @@ const { Scheduler } = util;
 
 const URL_PARAMS = new URLSearchParams(window.location.search);
 const AUTO = URL_PARAMS.get('auto') === '1';
-const SPEED_UP = Number(URL_PARAMS.get('speed')) > 0 ? Number(URL_PARAMS.get('speed')) : null;  // ?speed=2: twice as fast
-const FAST = SPEED_UP ? false : URL_PARAMS.has('fast') ? URL_PARAMS.get('fast') === '1' : AUTO;  // auto mode is fast unless fast=0
-const SPEED = SPEED_UP ? 1 / SPEED_UP : FAST ? 0.02 : 1;  // multiplies every duration (and the 1 s per auto decision)
+const SPEED_UP = Number(URL_PARAMS.get('speed')) > 0 ? Number(URL_PARAMS.get('speed')) : null;
+const FAST = SPEED_UP ? false : URL_PARAMS.has('fast') ? URL_PARAMS.get('fast') === '1' : AUTO;  // auto is fast unless fast=0
+const SPEED = SPEED_UP ? 1 / SPEED_UP : FAST ? 0.02 : 1;  // multiplies every duration
 
 const expName = 'goal_task';
 const expInfo = { participant: URL_PARAMS.get('participant') || '' };
@@ -56,7 +55,7 @@ if (expInfo.participant) {
   psychoJS.scheduleCondition(() => psychoJS.gui.dialogComponent.button === 'OK', flowScheduler, cancelScheduler);
 }
 
-// The whole task runs in `runSession`; this scheduler task only advances it one screen refresh at a time.
+// The task runs in runSession; this scheduler only advances it one frame at a time.
 let frameWaiters = [];
 let sessionStatus = 'running';
 flowScheduler.add(() => {
@@ -85,22 +84,22 @@ cancelScheduler.add(() => { psychoJS.quit({ message: 'Cancelled.', isCompleted: 
 // ---- images (all downloaded before the task starts) ---------------------------------
 
 const IMAGES = {
-  plainSea: 'images/sea_plain.png',   // welcome, text and rating screens
-  net: 'images/fishing_net.png',
+  plainSea: 'images/sea_plain.png',
+  net: 'images/fishing_net_icon.png',    // small copy of fishing_net.png (a large image shown small aliases)
   bag: 'images/money_bag.png',
-  merchant: 'images/merchant_boat.png',   // buys the catch when a goal is reached (tools/make_merchant_boat.py)
-  ripple: 'images/ripple.png',        // soft ring on the water where the net lands (tools/make_ripple.py)
-  // icons of the action buttons (tools/make_button_icons.py)
-  sunrise: 'images/icons/sunrise.png',   // Go (new day)
-  leave: 'images/icons/leave.png',       // Leave
-  check: 'images/icons/check.png',       // Confirm (goal)
-  pin: 'images/icons/pin.png',           // new fishing spot
-  sliderMarker: 'images/icons/slider_marker.png',   // smooth round cursor of the rating sliders
-  netGlow: 'images/net_glow.png',        // glow on the net of the fishing boat (fish again / keep fishing)
+  merchant: 'images/merchant_boat.png',
+  ripple: 'images/ripple.png',
+  // tools/make_button_icons.py
+  sunrise: 'images/icons/sunrise.png',
+  leave: 'images/icons/leave.png',
+  check: 'images/icons/check.png',
+  pin: 'images/icons/pin.png',
+  sliderMarker: 'images/icons/slider_marker.png',
+  netGlow: 'images/net_glow.png',
   ...CONFIG.optionImages,
 };
 const backgroundFile = (environment) => `${CONFIG.environmentFolder}/${environment.background}`;
-// Instruction slides (exported from images/instructions/instructions.pptx), by key, in their order of appearance.
+// Instruction slides (images/instructions/<key>.jpg, from instructions.pptx).
 const SLIDES = ['trip', 'creatures', 'bars', 'net', 'one_type', 'slight_1', 'slight_2', 'larger_1', 'larger_2',
   'switch_best', 'goal_1', 'goal_2', 'goal_3', 'goal_time', 'trip_time', 'sell', 'leave', 'day_limit', 'spot', 'feelings',
   'trend_rating', 'recap', 'practice', 'start'];
@@ -129,18 +128,15 @@ async function wait(seconds) {
 const WHITE = new util.Color('white');
 const GAIN_COLOUR = new util.Color([-0.2, 0.85, -0.2]);   // green "+ N" coins
 let mouse;
-let shown = [];  // stimuli currently on screen
-let backgroundStim = null;  // background image on screen
-const backgroundStims = {};  // one background image per file, created once and reused
+let shown = [];              // stimuli on screen
+let backgroundStim = null;
+const backgroundStims = {};  // one background image per file, reused
 
 function show(...stims) {
   for (const stim of stims) { stim.setAutoDraw(true); shown.push(stim); }
 }
 
-/**
- * Removes a stimulus from the screen and frees its memory (thousands are created in a session).
- * setAutoDraw(false) must come first: release() alone leaves the stimulus in the window's draw list.
- */
+/** Removes a stimulus and frees its memory (setAutoDraw(false) first: release() alone leaves it drawn). */
 function destroy(stim) {
   stim.setAutoDraw(false);
   stim.release();
@@ -158,17 +154,17 @@ function hide(stims) {
 function clearScreen() {
   for (const stim of shown) destroy(stim);
   shown = [];
-  if (backgroundStim) backgroundStim.setAutoDraw(false);  // the large background images are kept and reused
+  if (backgroundStim) backgroundStim.setAutoDraw(false);  // kept for reuse
 }
 
-/** Full-screen background image (drawn first, so that everything else is on top). */
+/** Full-screen background image. */
 function drawBackgroundImage(file) {
   if (!backgroundStims[file]) backgroundStims[file] = makeImage(file, [0, 0], [2, 2]);
   backgroundStim = backgroundStims[file];
   backgroundStim.setAutoDraw(true);
 }
 
-// Typography of the instruction slides: white sans-serif (Helvetica / Arial) with a soft dark drop shadow.
+// Same typography as the instruction slides: white sans-serif with a soft shadow.
 const TEXT_FONT = 'Helvetica Neue, Helvetica, Arial, sans-serif';
 class SlideText extends visual.TextStim {
   _getTextStyle() {
@@ -200,12 +196,39 @@ function makeBar(left, y, length, height, fill, opacity = 1) {
   });
 }
 
-/** Dark transparent panel (coins and trip time, end of the day). */
+/** Dark transparent panel (coins and trip time). */
 function makePanel(pos, width, height, opacity) {
   return new visual.Rect({
     win: psychoJS.window, units: 'norm', pos, width, height,
     fillColor: new util.Color('black'), lineColor: new util.Color('black'), lineWidth: 0, opacity,
   });
+}
+
+/** Rounded dark panel, as on the instruction slides (drawn on a canvas: PsychoJS has no rounded rectangles). */
+const roundedPanels = new Map();
+async function makeRoundedPanel(pos, width, height, opacity = 0.35) {
+  const [w, h] = psychoJS.window.size;
+  const dpr = window.devicePixelRatio || 1;
+  const key = [width, height, opacity, w, h, dpr].join('x');
+  if (!roundedPanels.has(key)) {
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(width / 2 * w * dpr));
+    canvas.height = Math.max(1, Math.round(height / 2 * h * dpr));
+    const ctx = canvas.getContext('2d');
+    const r = Math.min(0.045 / 2 * h * dpr, canvas.width / 2, canvas.height / 2);   // corner radius
+    const [cw, ch] = [canvas.width, canvas.height];
+    ctx.fillStyle = `rgba(0, 0, 0, ${opacity})`;
+    ctx.beginPath();
+    ctx.moveTo(r, 0);
+    ctx.arcTo(cw, 0, cw, ch, r); ctx.arcTo(cw, ch, 0, ch, r); ctx.arcTo(0, ch, 0, 0, r); ctx.arcTo(0, 0, cw, 0, r);
+    ctx.closePath();
+    ctx.fill();
+    const image = new Image();
+    image.src = canvas.toDataURL('image/png');
+    await image.decode();
+    roundedPanels.set(key, image);
+  }
+  return makeImage(roundedPanels.get(key), pos, [width, height]);
 }
 
 /** Button of the task: white rectangle with a black label. */
@@ -219,10 +242,7 @@ function makeWhiteButton(label, pos, width = 0.45, height = 0.1) {
   };
 }
 
-/**
- * Action button: an icon alone (IMAGES[icon]), directly on the scene, with an invisible clickable area around it. The
- * icon grows a little while the mouse is over it (waitForClick), so that it looks clickable.
- */
+/** Icon button (IMAGES[icon]) with an invisible clickable area; the icon grows a little under the mouse. */
 function makeIconButton(icon, pos, side = 0.2) {
   const [w, h] = psychoJS.window.size;
   const size = [side * h / w, side];                  // square on screen
@@ -236,10 +256,7 @@ function makeIconButton(icon, pos, side = 0.2) {
   return { rect, parts: [image] };
 }
 
-/**
- * Label of a button that Space also presses: "(Space)" is added only the first time this button appears (it is then
- * known), e.g. "Next (Space)" on the first slide, then "Next".
- */
+/** Button label with "(Space)" the first time this button appears only. */
 const spaceHintShown = new Set();
 function spaceLabel(label) {
   if (spaceHintShown.has(label)) return label;
@@ -247,7 +264,7 @@ function spaceLabel(label) {
   return `${label} (Space)`;
 }
 
-/** Next button of the instructions (bottom right of the slides): solid white, black "Next" with an arrow. */
+/** Next button of the instructions (bottom right). */
 function makeNextButton() {
   const pos = [0.8, -0.93];
   const rect = new visual.Rect({
@@ -259,30 +276,27 @@ function makeNextButton() {
 
 function showButton(button) { show(button.rect, ...(button.parts ?? [button.text])); }
 
-// ---- keyboard: everything can be done with the keyboard (the mouse works too), except the rating sliders.
-// Space: continue / confirm / fish again / keep fishing; arrow keys: choices (left, up, right: the creature at that
-// position; right: leave; left / right: move the goal); A, B, C: answers of the quiz.
+// ---- keyboard (the mouse works too; the rating sliders are mouse only). Space: continue / confirm / fish again /
+// keep fishing; arrows: creatures (left, up, right), leave (right), goal (left / right); A, B, C: quiz answers.
 const KEY = { space: 'space', left: 'ArrowLeft', up: 'ArrowUp', right: 'ArrowRight' };
 const keyQueue = [];
 window.addEventListener('keydown', (event) => {
-  // some keydown events have no key (browser autofill, password managers, extensions): ignored
+  // some keydown events have no key (autofill, extensions)
   if (typeof event.key !== 'string' || event.key === '') return;
   const key = event.key === ' ' ? KEY.space : event.key.length === 1 ? event.key.toLowerCase() : event.key;
-  if (key === KEY.space || key.startsWith('Arrow')) event.preventDefault();   // no scrolling of the page
-  if (event.repeat && !key.startsWith('Arrow')) return;   // holding Space does not skip screens (arrows repeat: goal)
+  if (key === KEY.space || key.startsWith('Arrow')) event.preventDefault();   // no page scrolling
+  if (event.repeat && !key.startsWith('Arrow')) return;   // holding Space does not skip screens
   keyQueue.push(key);
 });
 /** Key presses since the last call (oldest first). */
 const takeKeys = () => keyQueue.splice(0);
 
-/** Arrow key of a creature, from its screen position (the three positions: left, top, right). */
+/** Arrow key of a creature from its position (left, top, right). */
 const creatureKey = (pos) => (pos[0] < -0.3 ? KEY.left : pos[0] > 0.3 ? KEY.right : KEY.up);
 
 /**
- * Waits until one of `targets` (rectangles) is clicked, or one of its keys is pressed (keys[i]: the keys of
- * targets[i]); returns { index, rt, input: 'mouse' | 'keyboard' }. A click counts when the button goes down, so a
- * button already held when the screen appears is ignored, and keys pressed before the screen appears are ignored.
- * `autoChoice` gives the index chosen in auto mode.
+ * Waits for a click on one of `targets` or one of its keys (keys[i]: keys of targets[i]); returns
+ * { index, rt, input }. Clicks and keys from before the screen appeared are ignored. autoChoice: index in auto mode.
  */
 async function waitForClick(targets, autoChoice = () => 0, keys = []) {
   const start = now();
@@ -296,7 +310,7 @@ async function waitForClick(targets, autoChoice = () => 0, keys = []) {
       if (index >= 0) return pressed(targets[index], { index, rt: now() - start, input: 'keyboard' });
     }
     for (const target of targets) {
-      if (target.hover) {                // icon buttons grow a little under the mouse
+      if (target.hover) {
         const over = target.contains(mouse);
         if (over !== target.hover.over) {
           const k = over ? 1.12 : 1;
@@ -314,16 +328,13 @@ async function waitForClick(targets, autoChoice = () => 0, keys = []) {
   }
 }
 
-/**
- * Press animation of the chosen target, when it has one (target.press: icon buttons and the net), like a button being
- * pushed; then returns `result` (its rt is the time of the choice, before the animation).
- */
+/** Plays the press animation of the chosen target (if any), then returns `result` (rt measured before it). */
 async function pressed(target, result) {
   if (target?.press) await target.press();
   return result;
 }
 
-/** Press animation of an image: it shrinks quickly, then springs back to its size (about 0.25 s). */
+/** Press animation: the image shrinks quickly, then springs back. */
 function pressImage(image, size) {
   return animate(0.25, (e, t) => {
     const k = t < 0.4 ? 1 - 0.2 * (t / 0.4) : 0.8 + 0.2 * Math.sin((Math.PI / 2) * (t - 0.4) / 0.6) + 0.06 * Math.sin(Math.PI * (t - 0.4) / 0.6);
@@ -331,7 +342,7 @@ function pressImage(image, size) {
   });
 }
 
-/** Waits for a click anywhere on the screen or Space (a button already held when the screen appears is ignored). */
+/** Waits for a click anywhere or Space. */
 async function waitForAnyClick() {
   const start = now();
   if (AUTO) { await wait(FAST ? 0 : 1); return now() - start; }
@@ -357,10 +368,10 @@ async function messageScreen(text, buttonLabel = spaceLabel('Continue'), size = 
   clearScreen();
 }
 
-// ---- data: one row per event (trial, goal, probe, day end, ratings) --------------------
+// ---- data: one row per event --------------------------------------------------------
 
 const rows = [];
-window.taskData = rows;  // visible in the browser console for checking
+window.taskData = rows;  // for checking in the console
 
 function logEvent(event, fields) {
   const row = { participant: expInfo.participant, event, time: Number(now().toFixed(3)), ...fields };
@@ -373,7 +384,7 @@ function logEvent(event, fields) {
 // Schedule
 // ======================================================================================
 
-/** Fetches a text file, trying again a few times (a network hiccup must not stop the whole session). */
+/** Fetches a text file, with a few retries. */
 async function fetchText(path, attempts = 4) {
   for (let attempt = 1; ; attempt++) {
     try {
@@ -428,12 +439,8 @@ function participantHash() {
 }
 
 /**
- * Chooses which background (CONFIG.environments) each megablock shows, so that the backgrounds are not tied to
- * the trends of the schedule (fMRI: images differ in contrast and detail). With CONFIG.randomEnvironmentOrder, the
- * order is a random permutation drawn from the participant id (the same id always gives the same order, e.g. after
- * a restart); otherwise the schedule order is used. With CONFIG.oneOfEachGroupPerRun, each run shows one background
- * of each `group` (similar backgrounds never in the same run). Testing: ?envorder=3,1,2,... imposes an order.
- * Each megablock gets its `environmentConfig` (entry of CONFIG.environments); the order is saved in the data.
+ * Gives each megablock its background (environmentConfig): random order seeded by the participant id
+ * (CONFIG.randomEnvironmentOrder, CONFIG.oneOfEachGroupPerRun), or ?envorder=3,1,2,... The order is saved.
  */
 function assignBackgrounds(schedule) {
   const n = CONFIG.environments.length;
@@ -458,7 +465,6 @@ function assignBackgrounds(schedule) {
       return list;
     };
     if (CONFIG.oneOfEachGroupPerRun) {
-      // each run shows one background of each group (similar landscapes never in the same run), in random order
       const groups = [...new Set(CONFIG.environments.map((environment) => environment.group))];
       const runs = [...new Set(schedule.map((megablock) => megablock.run))];
       const pools = groups.map((group) => shuffle(CONFIG.environments
@@ -484,7 +490,7 @@ function assignBackgrounds(schedule) {
   });
 }
 
-/** Waits until PsychoJS has downloaded the images (it downloads them in the background). */
+/** Waits until PsychoJS has downloaded the images. */
 async function imagesDownloaded() {
   const ready = (path) => { try { psychoJS.serverManager.getResource(path, true); return true; } catch (e) { return false; } };
   while (!IMAGE_FILES.every(ready)) await nextFrame();
@@ -495,8 +501,8 @@ async function imagesDownloaded() {
 // ======================================================================================
 
 const state = {
-  phase: 'main',   // 'practice' or 'main' (saved in every data row of a day)
-  trialsDone: 0,   // trials played in the session (the trip time ring shows the part already played)
+  phase: 'main',   // 'tutorial', 'practice' or 'main'
+  trialsDone: 0,   // trials played in the session (trip time)
   coins: 0,
   blockCount: 0,   // days started in the session
 };
@@ -508,13 +514,13 @@ async function runSession() {
   const schedule = await loadSchedule();
   const practiceDays = await Promise.all(CONFIG.practiceDays.map((file) => loadCsv(`${CONFIG.scheduleDir}/${file}`)));
   assignBackgrounds(schedule);
-  await prepareYearImages();
+  await prepareRingImages();
   await imagesDownloaded();
   clearScreen();
 
   await welcomeScreen();
-  if (!URL_PARAMS.has('megablock')) {   // testing: ?megablock=N skips the instructions, the practice and the quiz
-    const skipTo = URL_PARAMS.has('quiz') ? 'quiz' : URL_PARAMS.has('practice') ? 'practice' : null;   // testing
+  if (!URL_PARAMS.has('megablock')) {
+    const skipTo = URL_PARAMS.has('quiz') ? 'quiz' : URL_PARAMS.has('practice') ? 'practice' : null;
     if (!skipTo) await runTutorial();
     if (skipTo !== 'quiz') {
       for (const key of ['recap', 'practice']) await slideScreen(key);
@@ -528,7 +534,7 @@ async function runSession() {
   await endScreen(outcome);
 }
 
-/** First screen: the plain sea and a welcome message; Space (or a click anywhere) starts the game. */
+/** Welcome screen. */
 async function welcomeScreen() {
   clearScreen();
   drawBackgroundImage(IMAGES.plainSea);
@@ -539,7 +545,7 @@ async function welcomeScreen() {
   clearScreen();
 }
 
-/** Instruction slide (full-screen image) with a Next button at the bottom right (the slides leave this corner free). */
+/** Instruction slide with a Next button. */
 async function slideScreen(key) {
   clearScreen();
   show(makeImage(slidePath(key), [0, 0], [2, 2]));
@@ -551,14 +557,13 @@ async function slideScreen(key) {
 }
 
 // ======================================================================================
-// TUTORIAL: slides alternate with guided screens of the game at the tutorial spot (fixed amounts). During a guided
-// screen, an instruction in yellow tells what to do, and only that action is possible. Like the practice, it has its
-// own trip time and coins (restored afterwards); its data rows have phase = 'tutorial'.
+// TUTORIAL: slides alternate with guided screens (yellow instruction, only that action possible). Its trip time and
+// coins are restored afterwards; data rows have phase = 'tutorial'.
 // ======================================================================================
 
-const TIP_COLOUR = new util.Color([1, 0.85, 0.3]);   // light yellow: only for what to do with the keyboard
+const TIP_COLOUR = new util.Color([1, 0.85, 0.3]);   // yellow: only for what to do with the keyboard
 
-/** Trials of the tutorial: CONFIG.tutorialValues changing a little from one catch to the next, fixed positions. */
+/** Tutorial trials: CONFIG.tutorialValues with small changes, fixed positions. */
 function tutorialTrials(n = 20) {
   return Array.from({ length: n }, (_, k) => {
     const row = { test_trial_no: k + 1 };
@@ -581,21 +586,19 @@ async function runTutorial() {
   const firstCatch = (zone) => (zone.trial === 0 ? { text: CATCH_TIP } : null);
 
   await slideScreen('trip');
-  // 1. catching creatures: the participant catches, catches the same creature again, then switches
-  // (the amounts change from one catch to the next, and switching can be worth it, before trying)
+  // 1. catching: catch, catch the same creature again, then switch
   for (const key of ['creatures', 'bars', 'net', 'one_type', 'slight_1', 'slight_2', 'larger_1', 'larger_2', 'switch_best']) {
     await slideScreen(key);
   }
   await runCatchTutorial(spot, block('catch'));
-  // 2. a whole day with a goal, up to the sale (no "keep fishing or leave?" question yet); the trip time (ring) comes
-  // right after "each catch takes time", so that the cost of a bigger goal is clear before the guided day
+  // 2. a day with a goal, until it is reached (no "keep fishing or leave?" question)
   for (const key of ['goal_1', 'goal_2', 'goal_3', 'goal_time', 'trip_time', 'sell']) await slideScreen(key);
-  await runBlock(spot, block('goal'), { guide: firstCatch, goalTip: true, noProbe: true });
-  // 3. leaving: the question comes after the second catch, and only "Leave" can be clicked
+  await runBlock(spot, block('goal'), { guide: firstCatch, goalTip: true, noProbe: true, untilGoal: true });
+  // 3. leaving: the question after the second catch, only "Leave" possible
   await slideScreen('leave');
   await runBlock(spot, block('leave'), { guide: firstCatch, goalTip: true, forceLeave: true });
   await slideScreen('day_limit');
-  // 4. fishing spots and their trends, end-of-day questions (slides only)
+  // 4. spots and end-of-day questions (slides only)
   for (const key of ['spot', 'feelings', 'trend_rating']) await slideScreen(key);
   Object.assign(state, saved);
   logEvent('tutorial_end', {});
@@ -615,7 +618,7 @@ async function runCatchTutorial(spot, block) {
   await sceneMessage(zone, 'Your net was emptied first,\nso it now holds only your new catch.');
 }
 
-/** The scene (background and net gauge) with a message (white: information) and a Continue button. */
+/** The scene with a message and a Continue button. */
 async function sceneMessage(zone, text) {
   drawScene(zone);
   show(makeText(text, [0, 0.15], 0.075, 1.4));
@@ -626,10 +629,8 @@ async function sceneMessage(zone, text) {
 }
 
 /**
- * Practice: one day at each of the CONFIG.practiceSpots (backgrounds of the main task), with the amounts of
- * CONFIG.practiceDays (one increasing, one decreasing and one stable day; the `trend` column of each file is saved in
- * the data), played like the main task (goal setting, probes) but without the end-of-day ratings. The practice has its
- * own trip time and coins: the main task starts at the beginning of the trip, with 0 coins. Data rows have phase = 'practice'.
+ * Practice: one day at each CONFIG.practiceSpots with CONFIG.practiceDays, like the main task without the ratings.
+ * Its trip time and coins are restored afterwards; data rows have phase = 'practice'.
  */
 async function runPractice(days) {
   const saved = { ...state };
@@ -645,9 +646,8 @@ async function runPractice(days) {
 }
 
 // ======================================================================================
-// COMPREHENSION QUIZ (after the practice), built like the quiz of the previous task: each question shows an
-// illustration (top right), the question (left) and three answers (A, B, C); a Next button appears once an answer is
-// chosen. If any answer is wrong, the quiz starts again (at most CONFIG.quizMaxAttempts attempts).
+// COMPREHENSION QUIZ: illustration, question and answers A, B, C; restarts if any answer is wrong
+// (at most CONFIG.quizMaxAttempts attempts).
 // ======================================================================================
 
 async function runQuiz() {
@@ -710,7 +710,7 @@ async function quizQuestion(question, attempt) {
 }
 
 async function runMainTask(schedule) {
-  // testing only: ?megablock=N starts directly at megablock N (as if the previous ones had been played)
+  // testing: ?megablock=N starts at megablock N
   const first = Math.max(1, Number(URL_PARAMS.get('megablock')) || 1) - 1;
   if (first > 0) state.trialsDone = schedule[first - 1].ends_at_trial;
   for (let m = first; m < schedule.length; m++) {
@@ -733,7 +733,7 @@ async function runMainTask(schedule) {
 // MEGABLOCK: new fishing spot
 // ======================================================================================
 
-let currentEnvironment = null;  // entry of CONFIG.environments (or the practice spot) shown now
+let currentEnvironment = null;  // entry of CONFIG.environments shown now
 
 async function newEnvironmentScreen(megablock) {
   currentEnvironment = megablock.environmentConfig;
@@ -743,7 +743,7 @@ async function newEnvironmentScreen(megablock) {
   drawBackground();
   show(makeText('A new fishing spot!', [0, 0.1], 0.12));
   if (state.phase === 'practice') show(makeText('(practice)', [0, -0.08], 0.07));
-  // a map pin drops above the title (lands at y = 0.36 and bounces a little)
+  // a map pin drops above the title and bounces
   const [w, h] = psychoJS.window.size;
   const pin = makeImage(IMAGES.pin, [0, 0.86], [0.22 * h / w, 0.22]);
   show(pin);
@@ -760,16 +760,16 @@ async function newEnvironmentScreen(megablock) {
 // BLOCK: one day of fishing
 // ======================================================================================
 
-/** State of a day: net, goal, creature in the net, trials played; `info` is copied into every data row of the day. */
+/** State of a day; `info` is copied into every data row of the day. */
 function newZone(megablock, block) {
   state.blockCount++;
   return {
     net: 0,
     goal: null,
-    option: null,      // option chosen on the previous trial (null = none yet)
+    option: null,      // creature in the net
     trial: 0,          // trials played in this block
     limit: block.trials.length,
-    info: {            // copied into every data row of this block
+    info: {
       phase: state.phase, megablock: megablock.megablock, environment: megablock.environment, trend: megablock.trend,
       background: megablock.environmentConfig.name,
       block: state.blockCount, block_in_megablock: block.block_in_megablock, block_file: block.block_file,
@@ -778,28 +778,30 @@ function newZone(megablock, block) {
 }
 
 /**
- * One day of fishing. Tutorial options: guide(zone) gives the instruction of the next catch (or null); goalTip adds
- * an instruction to the goal setting screen; noProbe: no "keep fishing or leave?" question; forceLeave: the question
- * comes after the second catch and only "Leave" can be clicked.
+ * One day of fishing. Tutorial options: guide(zone): instruction of the next catch; goalTip: instruction for the
+ * goal; noProbe: no "keep fishing or leave?"; forceLeave: the question after catch 2, only "Leave"; untilGoal: the
+ * day ends only when the goal is reached (no catch or trip time limit).
  */
-async function runBlock(megablock, block, { guide = () => null, goalTip = false, noProbe = false, forceLeave = false } = {}) {
+async function runBlock(megablock, block,
+  { guide = () => null, goalTip = false, noProbe = false, forceLeave = false, untilGoal = false } = {}) {
   const zone = newZone(megablock, block);
 
-  // New day: the scene with an empty net (same background: same fishing spot), and a Go button (rising sun)
+  // new day: rising sun button
   drawScene(zone);
-  if (state.phase === 'tutorial') show(makeText('A new day begins: press Space to start it.', [0, 0.22], 0.065, 1.4, TIP_COLOUR));
-  const go = makeIconButton('sunrise', [0, 0.0]);   // above the mast of the boat
+  if (state.phase === 'tutorial') show(makeText('A new day begins: press Space to start it.', [0, 0.3], 0.065, 1.4, TIP_COLOUR));
+  const go = makeIconButton('sunrise', [0, 0.04], 0.3);   // above the mast (top at y = -0.16)
   showButton(go);
   await waitForClick([go.rect], undefined, [[KEY.space]]);
 
   let outcome;
   while (true) {
-    // trial 2 keeps the screen positions of trial 1, seen during goal setting (values: those of trial 2)
-    await playTrial(zone, block.trials[zone.trial], block.trials[zone.trial === 1 ? 0 : zone.trial], guide(zone));
+    // trial 2 keeps the positions of trial 1, seen during goal setting
+    const row = (k) => block.trials[k % block.trials.length];
+    await playTrial(zone, row(zone.trial), row(zone.trial === 1 ? 0 : zone.trial), guide(zone));
 
     if (zone.goal !== null && zone.net >= zone.goal) { outcome = 'goal_reached'; break; }
-    if (remainingTrials() <= 0) { outcome = 'no_trials_remaining'; break; }
-    if (zone.trial >= zone.limit) { outcome = 'block_limit'; break; }
+    if (!untilGoal && remainingTrials() <= 0) { outcome = 'no_trials_remaining'; break; }
+    if (!untilGoal && zone.trial >= zone.limit) { outcome = 'block_limit'; break; }
 
     if (zone.trial === 1) {
       await goalSettingScreen(zone, block.trials[0], goalTip);
@@ -821,47 +823,40 @@ function isProbeTrial(zone) {
 }
 
 // ======================================================================================
-// SCENE: what is always on screen during the fishing (no numbers except the coins)
-//   - background of the fishing spot
-//   - top right: money bag + coins, trip time ring (part of the session's trials already played)
-//   - bottom: net gauge (net icon + current creature, coloured fill, goal box)
+// SCENE: background, coins and trip time ring (top right), net gauge (bottom)
 // ======================================================================================
 
 const VALUE_COLOUR = [-0.04, 0.9, 0.08];  // green value bars
-const YEAR_COLOUR = [1, 0.49, -0.8];  // amber yellow (distinct from the orange of the octopus net)
-// Trip time ring (coins panel): fills up clockwise from the top with the part of the trip time already gone (session trials
-// played). Radius and thickness in norm y units. PsychoJS draws shapes without anti-aliasing (jagged edges), so the
-// ring is drawn as images instead: one per state of the trip (0 ... totalTrials catches played), drawn at high
-// resolution on a canvas (smooth edges) by prepareYearImages() before the task starts, and scaled down on screen.
-const YEAR_RING = { pos: [0.7, 0.36], radius: 0.085, thickness: 0.03, margin: 0.02 };
-const YEAR_IMAGE_PX = 256;   // side of the ring images (pixels)
-const yearImages = [];       // yearImages[k]: the ring after k catches
+const RING_COLOUR = [1, 0.49, -0.8];  // amber
+// Trip time ring: fills clockwise with the trials played. Drawn on canvases before the task (PsychoJS shapes are not
+// antialiased): ringImages[k] is the ring after k catches. Sizes in norm y units.
+const RING = { pos: [0.7, 0.36], radius: 0.085, thickness: 0.03, margin: 0.02 };
+const RING_IMAGE_PX = 256;
+const ringImages = [];
 
-const yearElapsed = () => Math.min(1, state.trialsDone / CONFIG.totalTrials);
-
-/** Image drawn on a YEAR_IMAGE_PX canvas by draw(ctx, centre, pixels per norm y unit, mid radius, thickness). */
+/** Image drawn on a RING_IMAGE_PX canvas by draw(ctx, centre, pixels per norm y unit, mid radius, thickness). */
 async function canvasImage(draw) {
   const canvas = document.createElement('canvas');
-  canvas.width = canvas.height = YEAR_IMAGE_PX;
+  canvas.width = canvas.height = RING_IMAGE_PX;
   const ctx = canvas.getContext('2d');
-  const { radius, thickness, margin } = YEAR_RING;
-  const scale = YEAR_IMAGE_PX / (2 * (radius + margin));
-  draw(ctx, YEAR_IMAGE_PX / 2, scale, (radius - thickness / 2) * scale, thickness * scale);
+  const { radius, thickness, margin } = RING;
+  const scale = RING_IMAGE_PX / (2 * (radius + margin));
+  draw(ctx, RING_IMAGE_PX / 2, scale, (radius - thickness / 2) * scale, thickness * scale);
   const image = new Image();
   image.src = canvas.toDataURL('image/png');
   await image.decode();
   return image;
 }
 
-async function prepareYearImages() {
-  const amber = `rgb(${YEAR_COLOUR.map((c) => Math.round((c + 1) * 127.5)).join(',')})`;
+async function prepareRingImages() {
+  const amber = `rgb(${RING_COLOUR.map((c) => Math.round((c + 1) * 127.5)).join(',')})`;
   const top = -Math.PI / 2;
   for (let k = 0; k <= CONFIG.totalTrials; k++) {
-    yearImages[k] = await canvasImage((ctx, c, scale, r, width) => {
+    ringImages[k] = await canvasImage((ctx, c, scale, r, width) => {
       ctx.lineWidth = width;
-      ctx.strokeStyle = 'rgba(0, 0, 0, 0.4)';   // track of the whole trip time
+      ctx.strokeStyle = 'rgba(0, 0, 0, 0.4)';   // whole trip
       ctx.beginPath(); ctx.arc(c, c, r, 0, 2 * Math.PI); ctx.stroke();
-      if (k > 0) {                              // part of the trip time already gone
+      if (k > 0) {                              // part already gone
         ctx.strokeStyle = amber;
         ctx.beginPath(); ctx.arc(c, c, r, top, top + 2 * Math.PI * k / CONFIG.totalTrials); ctx.stroke();
       }
@@ -869,15 +864,17 @@ async function prepareYearImages() {
   }
 }
 
-/** Image stimulus of the trip time ring panel (size: the canvas covers the ring and its margin; round on screen). */
-function makeYearImage(image) {
+/** Image stimulus of the trip time ring. */
+function makeRingImage(image) {
   const [w, h] = psychoJS.window.size;
-  const side = 2 * (YEAR_RING.radius + YEAR_RING.margin);
+  const side = 2 * (RING.radius + RING.margin);
   return new visual.ImageStim({
-    win: psychoJS.window, image, pos: YEAR_RING.pos, size: [side * h / w, side], units: 'norm', interpolate: true,
+    win: psychoJS.window, image, pos: RING.pos, size: [side * h / w, side], units: 'norm', interpolate: true,
   });
 }
-const GAUGE = { left: -0.8, y: -0.85, height: 0.06, goalHeight: 0.07 };
+
+const GAUGE = { left: -0.85, y: -0.85, height: 0.06, goalHeight: 0.07 };
+const NET_ICON = { x: -0.925, size: [0.12, 0.14] };
 const netToLength = (net) => Math.min(net, CONFIG.netGaugeMax) / CONFIG.netGaugeMax * CONFIG.netGaugeLength;
 const lengthToNet = (length) => length / CONFIG.netGaugeLength * CONFIG.netGaugeMax;
 
@@ -885,16 +882,14 @@ const lengthToNet = (length) => length / CONFIG.netGaugeLength * CONFIG.netGauge
 function drawBackground(withPanel = true) {
   drawBackgroundImage(backgroundFile(currentEnvironment));
   if (!withPanel) return;
-  // coins and trip time in a dark panel, just below the coast band (top right). The ring fills up
-  // clockwise with the proportion of the session's trials already played, and is complete when they run out.
   show(makePanel([0.79, 0.435], 0.36, 0.34, 0.3),
     makeImage(IMAGES.bag, [0.7, 0.53], [0.07, 0.13]),
     makeText(String(state.coins), [0.8, 0.53], 0.09),
-    makeYearImage(yearImages[Math.min(state.trialsDone, CONFIG.totalTrials)]),
+    makeRingImage(ringImages[Math.min(state.trialsDone, CONFIG.totalTrials)]),
     makeText('Trip\ntime', [0.85, 0.36], 0.06));
 }
 
-/** Goal box of the net gauge: dark box with a white outline, from the start of the gauge to the goal. */
+/** Goal box of the net gauge. */
 function makeGoalBox(goal, opacity = 0.6) {
   return new visual.Rect({
     win: psychoJS.window, units: 'norm', pos: [GAUGE.left + netToLength(goal) / 2, GAUGE.y],
@@ -903,14 +898,11 @@ function makeGoalBox(goal, opacity = 0.6) {
   });
 }
 
-/**
- * Net gauge (bottom): background of the full gauge, goal box, coloured fill of the net, net icon with the creature
- * currently in the net. `increment` adds a green segment at the end of the fill (catch animation).
- */
+/** Net gauge: background, goal box, fill, net icon with its creature; `increment`: green segment (catch). */
 function drawNetGauge(zone, { net = zone.net, increment = 0, goal = zone.goal } = {}) {
   const stims = [makeBar(GAUGE.left, GAUGE.y, CONFIG.netGaugeLength, GAUGE.height, 'black', 0.2)];
   if (goal !== null) stims.push(makeGoalBox(goal));
-  // once a goal is set, the gauge never fills past it (a catch that passes the goal stops at the goal line)
+  // the fill stops at the goal
   const capped = (x) => (goal !== null ? Math.min(x, goal) : x);
   const shownNet = capped(net);
   const shownTotal = capped(net + increment);
@@ -920,19 +912,19 @@ function drawNetGauge(zone, { net = zone.net, increment = 0, goal = zone.goal } 
   if (shownTotal > shownNet) {
     stims.push(makeBar(GAUGE.left + netToLength(shownNet), GAUGE.y, netToLength(shownTotal) - netToLength(shownNet), GAUGE.height, VALUE_COLOUR));
   }
-  if (zone.option !== null) stims.push(makeImage(IMAGES[zone.option], [-0.9, GAUGE.y], CREATURE_SIZE));
-  stims.push(makeImage(IMAGES.net, [-0.9, GAUGE.y], [0.17, 0.2]));
+  if (zone.option !== null) stims.push(makeImage(IMAGES[zone.option], [NET_ICON.x, GAUGE.y], [CREATURE_SIZE[0] * 0.7, CREATURE_SIZE[1] * 0.7]));
+  stims.push(makeImage(IMAGES.net, [NET_ICON.x, GAUGE.y], NET_ICON.size));
   show(...stims);
   return stims;
 }
 
-/** A creature with its value bar: icon above, bar below (positions from the schedule). */
+/** A creature with its value bar. */
 function drawCreature(name, pos, value) {
   const icon = makeImage(IMAGES[name], [pos[0], pos[1] + 0.225 + CONFIG.creatureYOffset], CREATURE_SIZE);
   const barLeft = pos[0] - netToLength(CONFIG.valueMax) / 2;  // bar centred under the creature
   const barY = pos[1] + 0.05 + CONFIG.creatureYOffset;
   show(icon,
-    // same scale as the net gauge: a bar is exactly as long as what this catch would add to the net
+    // same scale as the net gauge
     makeBar(barLeft, barY, netToLength(CONFIG.valueMax), 0.06, 'black', 0.2),
     makeBar(barLeft, barY, netToLength(Math.min(value, CONFIG.valueMax)), 0.06, VALUE_COLOUR));
   return icon;
@@ -940,7 +932,7 @@ function drawCreature(name, pos, value) {
 
 const CREATURE_SIZE = [0.155, 0.2];
 
-/** Calls update(e, t) on every frame for `duration` seconds: t goes from 0 to 1, e is t with a smooth start and stop. */
+/** Calls update(e, t) every frame for `duration` s: t from 0 to 1, e = t eased. */
 async function animate(duration, update) {
   const start = now();
   const total = duration * SPEED;
@@ -952,12 +944,12 @@ async function animate(duration, update) {
   }
 }
 
-/** Moves an image from `from` to `to` (norm units) in `duration` seconds, starting and stopping smoothly. */
+/** Moves a stimulus from `from` to `to` in `duration` s. */
 async function glide(stim, from, to, duration) {
   await animate(duration, (e) => { stim.pos = [from[0] + (to[0] - from[0]) * e, from[1] + (to[1] - from[1]) * e]; });
 }
 
-/** The scene with the net gauge only (between trials). */
+/** Background and net gauge. */
 function drawScene(zone) {
   clearScreen();
   drawBackground();
@@ -968,14 +960,10 @@ function drawScene(zone) {
 // TRIAL
 // ======================================================================================
 
-/**
- * One trial: values from `row`, screen positions from `positionRow` (the scheduled ones unless given). Tutorial:
- * guide = { text, allowed }: an instruction above the creatures, and only the `allowed` creatures can be clicked.
- */
+/** One trial: values from `row`, positions from `positionRow`. guide = { text, allowed } (tutorial). */
 async function playTrial(zone, row, positionRow = row, guide = null) {
   zone.trial++;
 
-  // Choice screen: the three creatures at their positions, each with its value bar.
   drawScene(zone);
   const creatures = CONFIG.options.map((name) => {
     const pos = [positionRow[`${name}_choice_width`], positionRow[`${name}_choice_height`]];
@@ -991,9 +979,9 @@ async function playTrial(zone, row, positionRow = row, guide = null) {
   const { index, rt, input } = await waitForClick(clickable.map((c) => c.icon), autoChoice,
     clickable.map((c) => [creatureKey(c.pos)]));
   const chosen = clickable[index];
-  state.trialsDone++;  // the trip time ring advances when the catch is shown
+  state.trialsDone++;
 
-  // Catch: switching to another creature empties the net first.
+  // switching to another creature empties the net first
   const switched = zone.option !== null && chosen.name !== zone.option;
   const netBefore = zone.net;
   const gained = Math.round(chosen.value);
@@ -1008,10 +996,8 @@ async function playTrial(zone, row, positionRow = row, guide = null) {
     switched, net_lost: switched ? netBefore : 0, gained, net: zone.net, goal: zone.goal, coins: state.coins,
   });
 
-  // Catch animation (CONFIG.catchDuration): a net drops onto the chosen creature; where it lands, soft ripples spread
-  // on the water, one after the other, and fade.
-  //   first half : stay -> previous fill + green segment of the catch; switch -> net emptied
-  //   second half: the net gauge shows the new content in the creature's colour
+  // catch animation: a net drops on the creature and ripples spread; first half: green segment (or emptied net),
+  // second half: new net content
   clearScreen();
   drawBackground();
   const target = [chosen.pos[0], chosen.pos[1] + 0.225 + CONFIG.creatureYOffset];
@@ -1023,14 +1009,14 @@ async function playTrial(zone, row, positionRow = row, guide = null) {
     ? drawNetGauge({ ...zone, option: optionBefore }, { net: 0 })
     : drawNetGauge({ ...zone, option: optionBefore ?? chosen.name }, { net: netBefore, increment: gained });
   const drop = Math.min(0.3, CONFIG.catchDuration / 4);
-  await animate(drop, (e, t) => {   // the net falls from above (faster and faster) and appears
+  await animate(drop, (e, t) => {   // the net falls
     net.pos = [target[0], target[1] + 0.2 * (1 - t * t)];
     net.opacity = Math.min(1, 2 * t);
   });
   const spreading = animate(CONFIG.catchDuration - drop, (e, t) => {
-    ripples.forEach((ripple, k) => {   // ring k starts at t = 0.2 k and lives 60 % of the time
+    ripples.forEach((ripple, k) => {   // ripple k starts at t = 0.2 k
       const u = Math.min(1, Math.max(0, (t - 0.2 * k) / 0.6));
-      ripple.size = [0.08 + 0.34 * u, 0.025 + 0.1 * u];   // flat ellipse: the water is seen from above at an angle
+      ripple.size = [0.08 + 0.34 * u, 0.025 + 0.1 * u];
       ripple.opacity = u > 0 ? 0.6 * (1 - u) * (1 - 0.25 * k) : 0;
     });
   });
@@ -1040,16 +1026,11 @@ async function playTrial(zone, row, positionRow = row, guide = null) {
   await spreading;
 }
 
-// Net hanging from the boom of the fishing boat (drawn in every background by tools/make_environments_boat.py
-// boat_net: 84 x 204 px centred on (849, 821) px of the 2048 x 1152 image), in norm units.
+// Net of the boat in the backgrounds (px of the 2048 x 1152 images, in norm units) and its glow image.
 const BOAT_NET = { pos: [849 / 1024 - 1, 1 - 821 / 576], size: [84 / 1024, 204 / 576] };
-// glow image of the net (tools/make_button_icons.py, NET_GLOW_BOX: 160 x 260 px of the backgrounds around the net)
 const NET_GLOW = { pos: [849 / 1024 - 1, 1 - 826 / 576], size: [160 / 1024, 260 / 576] };
 
-/**
- * The net of the fishing boat as a button: a glow on the net itself (pulsing until the click) and an invisible
- * clickable area over the net. Returns { target, pulse(start), still() } (still: a steady glow, no pulsing).
- */
+/** The net of the boat as a button: a glow and an invisible clickable area. Returns { target, pulse, still }. */
 function makeNetButton() {
   const glow = makeImage(IMAGES.netGlow, NET_GLOW.pos, NET_GLOW.size);
   const target = new visual.Rect({
@@ -1065,7 +1046,7 @@ function makeNetButton() {
   };
 }
 
-/** Waits for a click on one of `targets` while `onFrame` runs at every frame (animations). */
+/** waitForClick, with `onFrame` called every frame. */
 async function waitForClickAnimated(targets, onFrame, autoChoice, keys) {
   const clicked = waitForClick(targets, autoChoice, keys);
   let result = null;
@@ -1077,25 +1058,21 @@ async function waitForClickAnimated(targets, onFrame, autoChoice, keys) {
   return result;
 }
 
-/**
- * Between two catches: the participant clicks on the net of the boat (outlined, glowing) to fish again. The
- * instruction "Click on the net to fish again" is shown during the tutorial only.
- */
+/** Between two catches: the net of the boat glows; Space or a click on it fishes again. */
 async function fishAgainButton(zone) {
   drawScene(zone);
   await wait(CONFIG.fishAgainDelay);
   if (state.phase === 'tutorial') show(makeText('Press Space to fish again.', [0, 0.15], 0.075, 1.4, TIP_COLOUR));
-  const net = makeNetButton();   // the net glows (pulsing) until the click
+  const net = makeNetButton();
   const start = now();
   await waitForClickAnimated([net.target], () => net.pulse(start), undefined, [[KEY.space]]);
 }
 
 // ======================================================================================
-// GOAL SETTING (after trial 1): the participant clicks or drags on the net gauge; the creatures and their amounts
-// of trial 1 stay on screen (not clickable)
+// GOAL SETTING (after trial 1): arrows or click / drag on the gauge; the creatures of trial 1 stay on screen
 // ======================================================================================
 
-/** Coins earned for reaching a goal (shown while setting the goal, and paid when it is reached). */
+/** Coins earned for reaching a goal. */
 const coinsForGoal = (goal) => Math.round(goal / CONFIG.pointsPerCoin);
 
 async function goalSettingScreen(zone, row, tip = false) {
@@ -1103,16 +1080,14 @@ async function goalSettingScreen(zone, row, tip = false) {
   for (const name of CONFIG.options) {
     drawCreature(name, [row[`${name}_choice_width`], row[`${name}_choice_height`]], row[`${name}_val`]);
   }
-  // no text: the allowed range of the goal (imposed minimum and maximum) is a lighter band around the gauge, outlined
-  // in white, that pulses until the first click on it (tutorial: an instruction in yellow in the centre)
   if (tip) {
     show(makeText('Use the \u2190 \u2192 keys to set your goal in the glowing band.\nLook at the coins you would earn, then press Space to confirm.',
       [0, 0.2], 0.06, 1.3, TIP_COLOUR));
   }
   const minLength = netToLength(CONFIG.goalMin);
   const maxLength = netToLength(CONFIG.goalMax);
-  // the band and its outline; made again (not changed) when it stops pulsing: PsychoJS puts a stimulus that changes
-  // back on top of the others, which would put the band over the goal
+  // band of the possible goals, pulsing until the first choice. It is made again (not changed) when it stops:
+  // PsychoJS redraws a changed stimulus on top, which would put the band over the goal
   const makeBand = (opacity) => [
     makeBar(GAUGE.left + minLength, GAUGE.y, maxLength - minLength, 0.13, 'white', opacity),
     new visual.Rect({
@@ -1133,25 +1108,25 @@ async function goalSettingScreen(zone, row, tip = false) {
   let goalStims = [];
   let button = null;
   let firstChoiceRt = null;
-  let goalStart = null;    // keyboard: first goal shown (random, see below)
-  let input = null;        // 'mouse' or 'keyboard': how the goal was confirmed
+  let goalStart = null;    // keyboard: first goal shown (random)
+  let input = null;
 
   const setGoal = (newGoal) => {
     if (newGoal === goal) return;
     goal = newGoal;
     hide(goalStims);
-    if (firstChoiceRt === null) {   // the band stops pulsing: a new still band, below the goal shown just after
+    if (firstChoiceRt === null) {
       firstChoiceRt = now() - start;
       hide(bandStims);
       bandStims = makeBand(0.25);
       show(...bandStims);
     }
-    // goal box and possible gain (money bag + coins earned if this goal is reached) above its end
-    const labelX = Math.min(GAUGE.left + netToLength(goal), 0.86);   // stays on screen for the highest goals
-    goalStims = [makeGoalBox(goal, 1),   // opaque while it is set: clearly on top of the band of possible goals
+    // goal box (opaque, over the band) and coins earned if it is reached
+    const labelX = Math.min(GAUGE.left + netToLength(goal), 0.86);
+    goalStims = [makeGoalBox(goal, 1),
       makeImage(IMAGES.bag, [labelX - 0.04, GAUGE.y + 0.13], [0.06, 0.107]),
       makeText(`+ ${coinsForGoal(goal)}`, [labelX + 0.045, GAUGE.y + 0.13], 0.06, 0.3, GAIN_COLOUR)];
-    show(...goalStims);   // new stimuli are drawn on top: the goal is above the band
+    show(...goalStims);
   };
 
   if (AUTO) {
@@ -1163,9 +1138,8 @@ async function goalSettingScreen(zone, row, tip = false) {
     confirm: while (true) {
       await nextFrame();
       if (goal === null) pulse();
-      // keyboard: the first left / right press shows a goal at a random place in the band (no fixed starting point
-      // that could anchor the goals; it is saved as goal_start), then each press moves it by one step (keys held
-      // down repeat); Space confirms
+      // keyboard: the first arrow press shows a random goal (no anchor; saved as goal_start), then each press moves
+      // it one step; Space confirms
       for (const key of takeKeys()) {
         if (key === KEY.left || key === KEY.right) {
           if (goal === null) {
@@ -1188,13 +1162,13 @@ async function goalSettingScreen(zone, row, tip = false) {
         }
       }
       if (goal !== null && button === null) {
-        button = makeIconButton('check', [0, -0.02], 0.18);   // above the mast of the boat
+        button = makeIconButton('check', [0, -0.02], 0.18);
         showButton(button);
       }
       if (button !== null && mouse.getPressed()[0] === 1 && button.rect.contains(mouse)) { input = 'mouse'; break; }
     }
   }
-  const rt = now() - start;                  // time of the confirmation (before the press animation)
+  const rt = now() - start;
   if (button !== null) await button.rect.press();
   zone.goal = goal;
   logEvent('goal_setting', {
@@ -1209,18 +1183,17 @@ async function goalSettingScreen(zone, row, tip = false) {
 // PROBE (continue / leave)
 // ======================================================================================
 
-/** "Keep fishing or leave?" question. forceLeave (tutorial): an instruction, and only "Leave" can be clicked. */
+/** "Keep fishing or leave?" forceLeave (tutorial): only "Leave" possible. */
 async function probeScreen(zone, forceLeave = false) {
   drawScene(zone);
   show(makeText('Keep fishing or leave?', [0, 0.35], 0.07));
   if (forceLeave) show(makeText('This time, press \u2794 to leave and see what happens.', [0, 0.12], 0.065, 1.4, TIP_COLOUR));
-  // keep fishing: click on the net of the boat; leave: the boat sailing away. The net glows steadily (highlighted on
-  // the boat, but not pulsing, so that it does not draw the eye more than the leave icon)
+  // keep fishing: the net (steady glow, so it does not draw the eye more than leave); leave: the icon
   const net = makeNetButton();
   net.still();
-  const leave = makeIconButton('leave', [0.5, -0.3], 0.8);   // about the size of the net
+  const leave = makeIconButton('leave', [0.5, -0.3], 0.8);
   showButton(leave);
-  // keyboard: Space = keep fishing (as to fish again), right arrow = leave (the arrow of the icon)
+  // keyboard: Space = keep fishing, right arrow = leave
   const { index, rt, input } = forceLeave
     ? { ...(await waitForClick([leave.rect], undefined, [[KEY.right]])), index: 1 }
     : await waitForClick([net.target, leave.rect], () => (Math.random() < 0.15 ? 1 : 0), [[KEY.space], [KEY.right]]);
@@ -1234,18 +1207,13 @@ async function probeScreen(zone, forceLeave = false) {
 // END OF THE DAY: outcome, then ratings
 // ======================================================================================
 
-// Merchant boat (images/merchant_boat.png, 650 x 325 px at the scale of the 2048 x 1152 backgrounds, waterline at
-// 262.5 px): placed with its waterline on the fishing boat's (y = -0.6), alongside it on the right.
+// Merchant boat, waterline on the fishing boat's (sizes in px of the 2048 x 1152 backgrounds).
 const MERCHANT = { size: [650 / 1024, 325 / 576], y: -0.6 + (262.5 - 162.5) / 576, x: 0.52, offScreenX: 1.35 };
 
-/**
- * End of the day: same scene as during the fishing (background, net gauge with the goal) and, in the middle, a panel:
- * outcome, what was sold (money bag + coins gained), total. When the goal is reached, a merchant boat comes to buy
- * the catch (the net empties), stays a moment and sails away.
- */
+/** End of the day: outcome panel; when the goal is reached, a merchant boat buys the catch. */
 async function endOfBlockScreen(zone, outcome) {
   const sold = outcome === 'goal_reached';
-  const coins = sold ? coinsForGoal(zone.goal) : 0;   // the gain of the goal set, even if the last catch passes it
+  const coins = sold ? coinsForGoal(zone.goal) : 0;
   state.coins += coins;
   logEvent('block_end', {
     ...zone.info, outcome, trials_in_block: zone.trial, trial_in_session: state.trialsDone,
@@ -1263,14 +1231,12 @@ async function endOfBlockScreen(zone, outcome) {
   clearScreen();
   drawBackground(false);
   const gauge = drawNetGauge(zone);
-  show(makePanel([0, 0.15], 0.8, 0.85, 0.35), makeText(title, [0, 0.45], 0.1, 1.6, new util.Color(colour)));
+  show(await makeRoundedPanel([0, 0.15], 0.8, 0.85), makeText(title, [0, 0.45], 0.1, 1.6, new util.Color(colour)));
   const bag = makeImage(IMAGES.bag, [-0.09, 0.1], [0.1, 0.18]);
   const result = [makeText(sold ? 'Catch sold' : 'Nothing to sell', [0, 0.28], 0.065), bag,
     makeText(`+ ${coins}`, [0.06, 0.1], 0.1, 1.6, sold ? GAIN_COLOUR : new util.Color([0.4, 0.4, 0.4])),
     makeText(`Total: ${state.coins} coins`, [0, -0.1], 0.065)];
   if (sold) {
-    // "Goal reached!" from the start; the merchant boat comes alongside the fishing boat, stays while the catch is
-    // sold (the net empties, the coins are shown), then turns around and sails away; the button appears after it
     const ship = makeImage(IMAGES.merchant, [MERCHANT.offScreenX, MERCHANT.y], MERCHANT.size);
     show(ship);
     await glide(ship, [MERCHANT.offScreenX, MERCHANT.y], [MERCHANT.x, MERCHANT.y], CONFIG.merchantDuration);
@@ -1291,10 +1257,7 @@ async function endOfBlockScreen(zone, outcome) {
   clearScreen();
 }
 
-/**
- * Rating screen on the plain sea: sliders with a question each and a Confirm button that works once every slider
- * has been answered. Returns the ratings (in the order of `items`) and the response time.
- */
+/** Rating sliders; Confirm works once every slider is answered. Returns { ratings, rt }. */
 async function sliderScreen(title, items, autoValue) {
   clearScreen();
   drawBackgroundImage(IMAGES.plainSea);
@@ -1309,27 +1272,23 @@ async function sliderScreen(title, items, autoValue) {
     show(slider);
     return slider;
   });
-  // smooth round cursors: PsychoJS draws the slider marker without antialiasing (pixelated circle), so it is hidden
-  // and an image of a disc is drawn at its place instead (RATING style: x = (rating - first tick) / range - 0.5 of the
-  // slider width)
+  // smooth disc images replace the pixelated PsychoJS markers
   const [w, h] = psychoJS.window.size;
-  const markerSide = 0.045;   // small, so that a change of position is easy to see
+  const markerSide = 0.055;
   const markers = sliders.map((slider) => {
     const marker = makeImage(IMAGES.sliderMarker, [0, -2], [markerSide * h / w, markerSide]);
     show(marker);
     return marker;
   });
   const moveMarkers = () => sliders.forEach((slider, i) => {
-    if (slider._marker) slider._marker.alpha = 0;   // the pixelated marker of PsychoJS
+    if (slider._marker) slider._marker.alpha = 0;
     const rating = slider.markerPos;
     const item = items[i];
     const [first, last] = [item.ticks[0], item.ticks[item.ticks.length - 1]];
     markers[i].pos = rating === undefined || rating === null
-      ? [0, -2]   // off screen until the slider is used
+      ? [0, -2]   // off screen until used
       : [((rating - first) / (last - first) - 0.5) * 1.0, item.y];
-    // PsychoJS puts a stimulus that changed back on top of the screen (Window._refresh): a slider that is clicked or
-    // dragged would come over the disc. The discs (after the sliders in the draw list) are re-added at every frame,
-    // so that they always stay on top (cheap: no new texture, only the position and size are set again)
+    // redrawn every frame so the disc stays above the slider (PsychoJS redraws a changed slider on top)
     markers[i]._needUpdate = true;
   });
   const button = makeWhiteButton('Confirm', [0, -0.82], 0.42, 0.1);
@@ -1376,7 +1335,7 @@ async function endScreen(outcome) {
   await psychoJS.quit({ message: 'Your data have been saved.', isCompleted: true });
 }
 
-/** Auto mode: prints counts (main task only) in the console and the page title, to check a simulated session. */
+/** Auto mode: summary of the session in the console and the page title. */
 function printAutoSummary() {
   const practice = rows.filter((r) => r.phase === 'practice');
   const main = rows.filter((r) => r.phase === 'main');

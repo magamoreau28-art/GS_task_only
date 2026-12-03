@@ -1,35 +1,25 @@
-/*
- * Parameters of the goal-setting fishing task.
- * Everything that may change between the online pilot and the fMRI version is here,
- * so the task code itself does not need to be edited.
- */
+/* Parameters of the goal-setting fishing task (online pilot and fMRI versions). */
 
 export const CONFIG = {
-  // Schedule exported by Simulation/schedule.py (megablocks.csv, block_index.csv, blocks/*.csv): the same for every
-  // participant (trends and blocks in the same order); only the visuals of the environments change between participants.
+  // Schedule exported by Simulation/schedule.py: the same for every participant (only the backgrounds change).
   scheduleDir: 'schedules_fmri',
 
   // Session
-  totalTrials: 400,          // the game stops when this number of trials is reached, even mid-block
+  totalTrials: 400,          // trip time: the game stops after this number of trials, even mid-day
 
-  // Instructions: a step-by-step tutorial (goal_task.js runTutorial) that alternates slides (images/instructions/<key>.jpg,
-  // 1920 x 1080, exported from instructions.pptx: tools/slides/make_instruction_pptx.py) and guided screens of the game.
-  // Tutorial spot: the open sea (sky, sea and boat, no coast; tools/make_environments_boat.py open_sea). The amounts of
-  // the guided screens are fixed: tutorialValues, changing a little from one catch to the next (tutorialWiggle, in
-  // points), at the same screen positions every time (tutorialPositions: [x, y] as in the schedule files).
+  // Tutorial: slides (tools/slides/make_instruction_pptx.py) and guided screens at the open sea, with fixed amounts
+  // (tutorialValues, changing by up to tutorialWiggle) at fixed positions ([x, y] as in the schedule files).
   tutorialEnvironment: { name: 'Tutorial spot', background: 'open_sea.png' },
   tutorialValues: { octopus: 120, fish: 195, stingray: 85 },
   tutorialWiggle: 8,
   tutorialPositions: { octopus: [-0.7, -0.2], fish: [0, 0.45], stingray: [0.7, -0.2] },
-  // Practice: one day at each of three fishing spots, in this order: amounts increasing, then decreasing, then stable
-  // (Simulation/schedule.py export_practice_files), so that each spot shows one way the amounts can change. Its trip time and
-  // coins are not counted, and there are no end-of-day ratings. practiceSpots: names of CONFIG.environments.
+  // Practice: one day at each spot (amounts increasing, decreasing, stable); coins and trip time not counted.
+  // practiceSpots: names of CONFIG.environments.
   practiceDays: ['practice/practice_day1.csv', 'practice/practice_day2.csv', 'practice/practice_day3.csv'],
   practiceSpots: ['Countryside', 'Fishing port', 'Cliffs'],
 
-  // Comprehension quiz after the practice: all answers must be correct, otherwise the quiz starts again (at most
-  // quizMaxAttempts attempts; then the task goes on, and the data show it). Illustrations: images/quiz/quiz_<n>.jpg
-  // (tools/slides/make_instruction_pptx.py --quiz). correct: index of the right answer (0 = A).
+  // Quiz after the practice: restarts if an answer is wrong (at most quizMaxAttempts, then the task goes on).
+  // Illustrations: tools/slides/make_instruction_pptx.py --quiz. correct: index of the right answer (0 = A).
   quizMaxAttempts: 3,
   quiz: [
     {
@@ -74,10 +64,9 @@ export const CONFIG = {
   // Durations (seconds)
   newEnvironmentDuration: 3,
   catchDuration: 2,
-  fishAgainDelay: 0.5,       // the net of the boat becomes clickable ("Press Space to fish again", or a click on the net) after this delay
-  outcomeMinDuration: 1.5,   // end-of-day screen without a sale: the button appears after this delay
-  // goal reached: the merchant boat arrives in merchantDuration, stays merchantStay (sale shown), leaves in
-  // merchantDuration; the button appears after it (3 s in all)
+  fishAgainDelay: 0.5,       // before the boat's net can be used to fish again
+  outcomeMinDuration: 1.5,   // end of a day without a sale, before the button
+  // goal reached: the merchant boat arrives, stays, then leaves
   merchantDuration: 1,
   merchantStay: 1,
 
@@ -87,28 +76,20 @@ export const CONFIG = {
   // colour of the net gauge when it holds this creature (same colours as the previous task)
   optionColours: { fish: [0.26, 0.07, 0.76], stingray: [-0.74, 0.23, 0.73], octopus: [0.96, 0.2, -0.37] },
 
-  // Display scale (no numbers are shown: values are lengths, in screen units 'norm', width 2 = full screen).
-  // Value bars and net gauge share ONE scale: a value bar is as long as what the catch adds to the net.
-  valueMax: 300,             // highest possible value (schedule bound): length of the grey background of a value bar
-  netGaugeMax: 2000,         // value of a full net gauge = goalMax: the highest goal fills the whole gauge
-                             // (a last catch that passes the goal is cut at the end of the gauge)
-  netGaugeLength: 1.7,       // length of the full net gauge at the bottom of the screen (from x = -0.8 to 0.9)
+  // Display scale (norm units, width 2 = full screen). Value bars and net gauge share one scale.
+  valueMax: 300,             // highest possible value: full length of a value bar
+  netGaugeMax: 2000,         // value of a full net gauge (= goalMax)
+  netGaugeLength: 1.82,      // from x = -0.85 to 0.97
 
-  // Creatures are drawn lower than the schedule positions so that the top creature stays below the horizon
-  // of the environment backgrounds (top 19 % of the screen).
+  // Creatures are drawn lower than the schedule positions, below the horizon of the backgrounds.
   creatureYOffset: -0.175,
 
-  // Backgrounds are assigned to the megablocks in a random order drawn from the participant id (the same id always
-  // gets the same order), so that a background is not tied to a trend across participants. false = order below.
+  // Background order: random, seeded by the participant id (false = the order below), so that a background is not
+  // tied to a trend; oneOfEachGroupPerRun: each run shows one background of each group.
   randomEnvironmentOrder: true,
-  // With random order: each run (3 environments) shows one environment of each `group` (similar landscapes), so that
-  // similar-looking seas never appear in the same run. Groups are not tied to trends.
   oneOfEachGroupPerRun: true,
 
-  // Environments (backgrounds). Without random order, environment k of megablocks.csv shows the k-th background.
-  // group: similar landscapes (built coast / cold, rocky / green), see oneOfEachGroupPerRun.
-  // background: image file in environmentFolder, made by tools/make_environments_boat.py (sea surface with the
-  // fishing boat; the coast on the horizon is drawn in tools/make_environments.py).
+  // Backgrounds (tools/make_environments_boat.py).
   environmentFolder: 'images/environments_boat',
   environments: [
     { name: 'Tropical island', group: 'green', background: 'tropical.png' },
