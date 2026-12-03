@@ -22,7 +22,7 @@ export const CONFIG = {
   tutorialWiggle: 8,
   tutorialPositions: { octopus: [-0.7, -0.2], fish: [0, 0.45], stingray: [0.7, -0.2] },
   // Practice: one day at each of three fishing spots, in this order: amounts increasing, then decreasing, then stable
-  // (Simulation/schedule.py export_practice_files), so that each spot shows one way the amounts can change. Its year and
+  // (Simulation/schedule.py export_practice_files), so that each spot shows one way the amounts can change. Its trip time and
   // coins are not counted, and there are no end-of-day ratings. practiceSpots: names of CONFIG.environments.
   practiceDays: ['practice/practice_day1.csv', 'practice/practice_day2.csv', 'practice/practice_day3.csv'],
   practiceSpots: ['Countryside', 'Fishing port', 'Cliffs'],
@@ -42,7 +42,7 @@ export const CONFIG = {
     },
     {
       id: 'leave', image: 'images/quiz/quiz_2.jpg',
-      question: 'What happens if you click "Leave"?',
+      question: 'What happens if you choose to leave?',
       answers: ['I sell what is in my net, even if my goal is not reached.',
         'I keep my net and I can set a new goal.',
         'My net is lost, I give up my goal, and a new day begins.'],
@@ -74,7 +74,7 @@ export const CONFIG = {
   // Durations (seconds)
   newEnvironmentDuration: 3,
   catchDuration: 2,
-  fishAgainDelay: 0.5,       // the net of the boat becomes clickable ("Click on the net to fish again") after this delay
+  fishAgainDelay: 0.5,       // the net of the boat becomes clickable ("Press Space to fish again", or a click on the net) after this delay
   outcomeMinDuration: 1.5,   // end-of-day screen without a sale: the button appears after this delay
   // goal reached: the merchant boat arrives in merchantDuration, stays merchantStay (sale shown), leaves in
   // merchantDuration; the button appears after it (3 s in all)
