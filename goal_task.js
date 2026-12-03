@@ -204,43 +204,154 @@ function makePanel(pos, width, height, opacity) {
   });
 }
 
-/** Rounded dark panel, as on the instruction slides (drawn on a canvas: PsychoJS has no rounded rectangles). */
-const roundedPanels = new Map();
-async function makeRoundedPanel(pos, width, height, opacity = 0.35) {
+/** Image drawn on a canvas of width x height (norm units) at screen resolution, cached by `name`. */
+const canvasImages = new Map();
+async function screenCanvasImage(name, width, height, draw) {
   const [w, h] = psychoJS.window.size;
   const dpr = window.devicePixelRatio || 1;
-  const key = [width, height, opacity, w, h, dpr].join('x');
-  if (!roundedPanels.has(key)) {
+  const key = [name, width, height, w, h, dpr].join('x');
+  if (!canvasImages.has(key)) {
     const canvas = document.createElement('canvas');
     canvas.width = Math.max(1, Math.round(width / 2 * w * dpr));
     canvas.height = Math.max(1, Math.round(height / 2 * h * dpr));
-    const ctx = canvas.getContext('2d');
-    const r = Math.min(0.045 / 2 * h * dpr, canvas.width / 2, canvas.height / 2);   // corner radius
-    const [cw, ch] = [canvas.width, canvas.height];
-    ctx.fillStyle = `rgba(0, 0, 0, ${opacity})`;
-    ctx.beginPath();
-    ctx.moveTo(r, 0);
-    ctx.arcTo(cw, 0, cw, ch, r); ctx.arcTo(cw, ch, 0, ch, r); ctx.arcTo(0, ch, 0, 0, r); ctx.arcTo(0, 0, cw, 0, r);
-    ctx.closePath();
-    ctx.fill();
+    draw(canvas.getContext('2d'), canvas.width, canvas.height, h / 2 * dpr);   // last: pixels per norm y unit
     const image = new Image();
     image.src = canvas.toDataURL('image/png');
     await image.decode();
-    roundedPanels.set(key, image);
+    canvasImages.set(key, image);
   }
-  return makeImage(roundedPanels.get(key), pos, [width, height]);
+  return canvasImages.get(key);
 }
 
-/** Button of the task: white rectangle with a black label. */
-function makeWhiteButton(label, pos, width = 0.45, height = 0.1) {
-  return {
-    rect: new visual.Rect({
-      win: psychoJS.window, units: 'norm', pos, width, height, fillColor: WHITE,
-      lineColor: new util.Color('black'), lineWidth: 1, opacity: 0.85,
-    }),
-    text: makeText(label, pos, 0.06, 1, new util.Color('black')),
-  };
+function roundRectPath(ctx, x, y, width, height, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + width, y, x + width, y + height, r); ctx.arcTo(x + width, y + height, x, y + height, r);
+  ctx.arcTo(x, y + height, x, y, r); ctx.arcTo(x, y, x + width, y, r);
+  ctx.closePath();
 }
+
+/** Rounded dark panel, as on the instruction slides (PsychoJS has no rounded rectangles). */
+async function makeRoundedPanel(pos, width, height, opacity = 0.35) {
+  const image = await screenCanvasImage(`panel${opacity}`, width, height, (ctx, cw, ch, unit) => {
+    roundRectPath(ctx, 0, 0, cw, ch, Math.min(0.045 * unit, cw / 2, ch / 2));
+    ctx.fillStyle = `rgba(0, 0, 0, ${opacity})`;
+    ctx.fill();
+  });
+  return makeImage(image, pos, [width, height]);
+}
+
+const css = (rgb) => `rgb(${rgb.map((c) => Math.round((c + 1) * 127.5)).join(',')})`;
+
+/** Keyboard key: light keycap with a darker side below it, and its label (fontPx: size of the label). */
+function drawKeycap(ctx, x, y, width, height, label, fontPx) {
+  const edge = 0.14 * height;
+  roundRectPath(ctx, x, y, width, height, 0.22 * height);
+  ctx.fillStyle = '#A9B1B8';
+  ctx.fill();
+  roundRectPath(ctx, x, y, width, height - edge, 0.22 * height);
+  ctx.fillStyle = '#F7F7F7';
+  ctx.fill();
+  ctx.font = `${fontPx}px ${TEXT_FONT}`;
+  ctx.fillStyle = '#2B2B2B';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(label, x + width / 2, y + (height - edge) / 2 + 0.04 * fontPx);
+}
+
+/** Image stimulus of a canvas drawn at screen resolution; its size on screen is the canvas size. */
+async function canvasStim(canvas, pos, dpr) {
+  const [w, h] = psychoJS.window.size;
+  const image = new Image();
+  image.src = canvas.toDataURL('image/png');
+  await image.decode();
+  return makeImage(image, pos, [canvas.width / (w * dpr) * 2, canvas.height / (h * dpr) * 2]);
+}
+
+/**
+ * Text with keys drawn as keyboard keys: "Press [Space] to fish again." ([...]: a key). Lines are separated by \n
+ * and centred, as makeText; no automatic wrapping.
+ */
+async function makeRichText(text, pos, height = 0.06, colour = [1, 1, 1]) {
+  const [, h] = psychoJS.window.size;
+  const dpr = window.devicePixelRatio || 1;
+  const fontPx = height * h / 2 * dpr;
+  const keyH = 1.42 * fontPx;
+  const keyFont = 0.76 * fontPx;
+  const lineH = 1.5 * fontPx;
+  const pad = 8 * dpr;
+  const canvas = document.createElement('canvas');
+  const ctx = canvas.getContext('2d');
+  const font = `${fontPx}px ${TEXT_FONT}`;
+  const lines = text.split('\n').map((line) => line.split(/(\[[^\]]+\])/).filter((part) => part !== '').map((part) => {
+    const isKey = part.startsWith('[');
+    const label = isKey ? part.slice(1, -1) : part;
+    ctx.font = isKey ? `${keyFont}px ${TEXT_FONT}` : font;
+    const width = isKey ? Math.max(keyH * 1.1, ctx.measureText(label).width + 0.9 * fontPx) : ctx.measureText(label).width;
+    return { isKey, label, width };
+  }));
+  const lineWidth = (line) => line.reduce((sum, part) => sum + part.width, 0);
+  canvas.width = Math.ceil(Math.max(...lines.map(lineWidth)) + 2 * pad);
+  canvas.height = Math.ceil(lines.length * lineH + 2 * pad);
+  lines.forEach((line, k) => {
+    let x = (canvas.width - lineWidth(line)) / 2;
+    const middle = pad + (k + 0.5) * lineH;
+    for (const part of line) {
+      if (part.isKey) {
+        drawKeycap(ctx, x, middle - keyH / 2, part.width, keyH, part.label, keyFont);
+      } else {
+        ctx.save();
+        ctx.font = font;
+        ctx.fillStyle = css(colour);
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.shadowColor = 'rgba(0, 0, 0, 0.45)';
+        ctx.shadowBlur = 4 * dpr;
+        ctx.shadowOffsetX = dpr;
+        ctx.shadowOffsetY = 1.7 * dpr;
+        ctx.fillText(part.label, x, middle);
+        ctx.restore();
+      }
+      x += part.width;
+    }
+  });
+  return canvasStim(canvas, pos, dpr);
+}
+
+/**
+ * Button pressed with Space, drawn as a keyboard key with the action on it (e.g. Next). During the tutorial, the
+ * first time a button appears, the key says which key it is: "Next → Space". A click on the key works too; the
+ * key goes down when pressed. The key stays on screen (moved left if it would pass x = 0.97).
+ */
+const spaceHintShown = new Set();
+async function makeKeyButton(label, pos, height = 0.06) {
+  const [w, h] = psychoJS.window.size;
+  const dpr = window.devicePixelRatio || 1;
+  const fontPx = height * h / 2 * dpr;
+  let text = label;
+  if (state.phase === 'tutorial' && !spaceHintShown.has(label)) {
+    spaceHintShown.add(label);
+    text = `${label} → Space`;
+  }
+  const canvas = document.createElement('canvas');
+  const ctx = canvas.getContext('2d');
+  ctx.font = `${fontPx}px ${TEXT_FONT}`;
+  canvas.width = Math.ceil(ctx.measureText(text).width + 1.8 * fontPx);
+  canvas.height = Math.ceil(1.75 * fontPx);
+  drawKeycap(ctx, 0, 0, canvas.width, canvas.height, text, fontPx);
+  const halfWidth = canvas.width / (w * dpr);
+  const at = [Math.min(pos[0], 0.97 - halfWidth), pos[1]];
+  const key = await canvasStim(canvas, at, dpr);
+  const rect = new visual.Rect({
+    win: psychoJS.window, units: 'norm', pos: at, width: key.size[0], height: key.size[1], fillColor: WHITE,
+    lineWidth: 0, opacity: 0,
+  });
+  rect.press = () => animate(0.18, (e, t) => { key.pos = [at[0], at[1] - 0.007 * Math.sin(Math.PI * t)]; });
+  return { rect, parts: [key] };
+}
+
+// Next of the instructions: slides: just above the right end of the net gauge (free sea on every slide); quiz: bottom
+const makeNextButton = (pos = [0.88, -0.675]) => makeKeyButton('Next', pos);
 
 /** Icon button (IMAGES[icon]) with an invisible clickable area; the icon grows a little under the mouse. */
 function makeIconButton(icon, pos, side = 0.2) {
@@ -256,25 +367,7 @@ function makeIconButton(icon, pos, side = 0.2) {
   return { rect, parts: [image] };
 }
 
-/** Button label with "(Space)" the first time this button appears only. */
-const spaceHintShown = new Set();
-function spaceLabel(label) {
-  if (spaceHintShown.has(label)) return label;
-  spaceHintShown.add(label);
-  return `${label} (Space)`;
-}
-
-/** Next button of the instructions (bottom right). */
-function makeNextButton() {
-  const pos = [0.8, -0.93];
-  const rect = new visual.Rect({
-    win: psychoJS.window, units: 'norm', pos, width: 0.26, height: 0.1, fillColor: WHITE,
-    lineColor: new util.Color('black'), lineWidth: 2, opacity: 1,
-  });
-  return { rect, parts: [makeText(spaceLabel('Next'), pos, 0.055, 1, new util.Color('black'))] };
-}
-
-function showButton(button) { show(button.rect, ...(button.parts ?? [button.text])); }
+function showButton(button) { show(button.rect, ...button.parts); }
 
 // ---- keyboard (the mouse works too; the rating sliders are mouse only). Space: continue / confirm / fish again /
 // keep fishing; arrows: creatures (left, up, right), leave (right), goal (left / right); A, B, C: quiz answers.
@@ -358,11 +451,11 @@ async function waitForAnyClick() {
 }
 
 /** Text on the plain sea and one button. */
-async function messageScreen(text, buttonLabel = spaceLabel('Continue'), size = 0.08) {
+async function messageScreen(text, buttonLabel = 'Continue', size = 0.08) {
   clearScreen();
   drawBackgroundImage(IMAGES.plainSea);
   show(makeText(text, [0, 0.15], size, 1.7));
-  const button = makeWhiteButton(buttonLabel, [0, -0.5], 0.45);
+  const button = await makeKeyButton(buttonLabel, [0, -0.5]);
   showButton(button);
   await waitForClick([button.rect], undefined, [[KEY.space]]);
   clearScreen();
@@ -539,7 +632,7 @@ async function welcomeScreen() {
   clearScreen();
   drawBackgroundImage(IMAGES.plainSea);
   show(makeText('Welcome to the study', [0, 0.2], 0.12),
-    makeText('Press Space to start the fishing game', [0, -0.1], 0.07));
+    await makeRichText('Press [Space] to start the fishing game', [0, -0.1], 0.07));
   const rt = await waitForAnyClick();
   logEvent('welcome', { rt: Number(rt.toFixed(3)) });
   clearScreen();
@@ -549,7 +642,7 @@ async function welcomeScreen() {
 async function slideScreen(key) {
   clearScreen();
   show(makeImage(slidePath(key), [0, 0], [2, 2]));
-  const next = makeNextButton();
+  const next = await makeNextButton();
   showButton(next);
   const { rt } = await waitForClick([next.rect], undefined, [[KEY.space]]);
   logEvent('instruction_slide', { phase: state.phase, slide: key, rt: Number(rt.toFixed(3)) });
@@ -561,7 +654,7 @@ async function slideScreen(key) {
 // coins are restored afterwards; data rows have phase = 'tutorial'.
 // ======================================================================================
 
-const TIP_COLOUR = new util.Color([1, 0.85, 0.3]);   // yellow: only for what to do with the keyboard
+const TIP_RGB = [1, 0.85, 0.3];   // yellow: only for what to do with the keyboard
 
 /** Tutorial trials: CONFIG.tutorialValues with small changes, fixed positions. */
 function tutorialTrials(n = 20) {
@@ -604,7 +697,7 @@ async function runTutorial() {
   logEvent('tutorial_end', {});
 }
 
-const CATCH_TIP = 'Press the arrow key pointing to a creature (\u2190 \u2191 \u2192) to catch it.';
+const CATCH_TIP = 'To catch a creature, press the arrow key pointing to it: [\u2190] [\u2191] or [\u2192]';
 
 /** Guided catches without a goal: catch, catch the same creature again, then switch to another one. */
 async function runCatchTutorial(spot, block) {
@@ -622,7 +715,7 @@ async function runCatchTutorial(spot, block) {
 async function sceneMessage(zone, text) {
   drawScene(zone);
   show(makeText(text, [0, 0.15], 0.075, 1.4));
-  const button = makeWhiteButton(spaceLabel('Continue'), [0, -0.3], 0.45);
+  const button = await makeKeyButton('Continue', [0, -0.3]);
   showButton(button);
   await waitForClick([button.rect], undefined, [[KEY.space]]);
   clearScreen();
@@ -675,7 +768,7 @@ async function quizQuestion(question, attempt) {
     fillColor: WHITE, lineColor: WHITE, lineWidth: 0,
   }), makeImage(question.image, [0.45, 0.45], [1, 1]),
   makeText(question.question, [-0.55, 0.45], 0.08, 0.85),
-  makeText('Press A, B or C to answer.', [-0.55, 0.03], 0.075, 0.85, TIP_COLOUR));
+  await makeRichText('Press [A], [B] or [C] to answer.', [-0.55, 0.03], 0.07, TIP_RGB));
   const boxes = question.answers.map((answer, k) => {
     const pos = [0, -0.26 - 0.235 * k];
     const box = new visual.Rect({
@@ -690,8 +783,9 @@ async function quizQuestion(question, attempt) {
   let next = null;
   while (true) {
     const targets = next ? [...boxes, next.rect] : boxes;
-    const { index } = await waitForClick(targets, () => (chosen === null ? question.correct : boxes.length),
-      [['a'], ['b'], ['c'], [KEY.space]]);
+    // Space (Next) only once an answer is chosen
+    const keys = next ? [['a'], ['b'], ['c'], [KEY.space]] : [['a'], ['b'], ['c']];
+    const { index } = await waitForClick(targets, () => (chosen === null ? question.correct : boxes.length), keys);
     if (index === boxes.length) break;   // Next
     chosen = index;
     boxes.forEach((box, k) => {          // the chosen answer is outlined in green
@@ -699,7 +793,7 @@ async function quizQuestion(question, attempt) {
       box.lineWidth = k === chosen ? 5 : 2;
     });
     if (!next) {
-      next = makeNextButton();
+      next = await makeNextButton([0.86, -0.89]);
       showButton(next);
     }
   }
@@ -788,7 +882,7 @@ async function runBlock(megablock, block,
 
   // new day: rising sun button
   drawScene(zone);
-  if (state.phase === 'tutorial') show(makeText('A new day begins: press Space to start it.', [0, 0.3], 0.065, 1.4, TIP_COLOUR));
+  if (state.phase === 'tutorial') show(await makeRichText('A new day begins: press [Space] to start it.', [0, 0.3], 0.065, TIP_RGB));
   const go = makeIconButton('sunrise', [0, 0.04], 0.3);   // above the mast (top at y = -0.16)
   showButton(go);
   await waitForClick([go.rect], undefined, [[KEY.space]]);
@@ -970,7 +1064,7 @@ async function playTrial(zone, row, positionRow = row, guide = null) {
     return { name, pos, value: row[`${name}_val`], icon: drawCreature(name, pos, row[`${name}_val`]) };
   });
 
-  if (guide) show(makeText(guide.text, [0, 0.12], 0.075, 1.1, TIP_COLOUR));
+  if (guide) show(await makeRichText(guide.text, [0, 0.12], 0.065, TIP_RGB));
   const clickable = guide?.allowed ? creatures.filter((c) => guide.allowed.includes(c.name)) : creatures;
   const autoChoice = () => {
     const previous = clickable.findIndex((c) => c.name === zone.option);
@@ -1062,7 +1156,7 @@ async function waitForClickAnimated(targets, onFrame, autoChoice, keys) {
 async function fishAgainButton(zone) {
   drawScene(zone);
   await wait(CONFIG.fishAgainDelay);
-  if (state.phase === 'tutorial') show(makeText('Press Space to fish again.', [0, 0.15], 0.075, 1.4, TIP_COLOUR));
+  if (state.phase === 'tutorial') show(await makeRichText('Press [Space] to fish again.', [0, 0.15], 0.075, TIP_RGB));
   const net = makeNetButton();
   const start = now();
   await waitForClickAnimated([net.target], () => net.pulse(start), undefined, [[KEY.space]]);
@@ -1081,8 +1175,8 @@ async function goalSettingScreen(zone, row, tip = false) {
     drawCreature(name, [row[`${name}_choice_width`], row[`${name}_choice_height`]], row[`${name}_val`]);
   }
   if (tip) {
-    show(makeText('Use the \u2190 \u2192 keys to set your goal in the glowing band.\nLook at the coins you would earn, then press Space to confirm.',
-      [0, 0.2], 0.06, 1.3, TIP_COLOUR));
+    show(await makeRichText('Use [\u2190] [\u2192] to set your goal in the glowing band.\nLook at the coins you would earn, then press [Space] to confirm.',
+      [0, 0.2], 0.06, TIP_RGB));
   }
   const minLength = netToLength(CONFIG.goalMin);
   const maxLength = netToLength(CONFIG.goalMax);
@@ -1187,7 +1281,7 @@ async function goalSettingScreen(zone, row, tip = false) {
 async function probeScreen(zone, forceLeave = false) {
   drawScene(zone);
   show(makeText('Keep fishing or leave?', [0, 0.35], 0.07));
-  if (forceLeave) show(makeText('This time, press \u2794 to leave and see what happens.', [0, 0.12], 0.065, 1.4, TIP_COLOUR));
+  if (forceLeave) show(await makeRichText('This time, press [\u2192] to leave and see what happens.', [0, 0.12], 0.065, TIP_RGB));
   // keep fishing: the net (steady glow, so it does not draw the eye more than leave); leave: the icon
   const net = makeNetButton();
   net.still();
@@ -1251,7 +1345,7 @@ async function endOfBlockScreen(zone, outcome) {
     show(...result);
     await wait(CONFIG.outcomeMinDuration);
   }
-  const button = makeWhiteButton(spaceLabel('Continue'), [0, -0.5], 0.45);
+  const button = await makeKeyButton('Continue', [0, -0.5]);
   showButton(button);
   await waitForClick([button.rect], undefined, [[KEY.space]]);
   clearScreen();
@@ -1291,7 +1385,7 @@ async function sliderScreen(title, items, autoValue) {
     // redrawn every frame so the disc stays above the slider (PsychoJS redraws a changed slider on top)
     markers[i]._needUpdate = true;
   });
-  const button = makeWhiteButton('Confirm', [0, -0.82], 0.42, 0.1);
+  const button = await makeKeyButton('Confirm', [0, -0.82]);
   showButton(button);
   const start = now();
   if (AUTO) {
