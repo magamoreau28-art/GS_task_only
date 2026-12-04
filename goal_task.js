@@ -466,11 +466,46 @@ async function messageScreen(text, buttonLabel = 'Continue', size = 0.08) {
 const rows = [];
 window.taskData = rows;  // for checking in the console
 
+// Columns of the data file, in this order on every row (empty when they do not apply to the event). One row per event:
+//   trial     : one catch (values, jumps and positions of the 3 creatures on screen, choice, net after the catch)
+//   goal      : goal setting after trial 1 (creatures on screen: those of trial 2)
+//   probe     : "keep fishing or leave?" (creatures: those of the last trial, seen just before)
+//   day_end   : end of the day (outcome, coins);  ratings: end-of-day ratings (main task)
+//   quiz      : one quiz answer;  session_end: end of the session
+// Tutorial screens are not saved. Booleans are 1 / 0; rt in seconds; time: seconds since the page was opened.
+const COLUMNS = ['participant', 'event', 'phase', 'spot', 'trend', 'background', 'day', 'day_in_spot',
+  'trial_in_day', 'trial_in_session', 'trials_left_day', 'trials_left_session',
+  ...CONFIG.options.flatMap((name) => [`${name}_val`, `${name}_jump`, `${name}_pos`]),
+  'net_creature', 'choice', 'switched', 'gained', 'net', 'goal', 'decision', 'outcome', 'coins_gained', 'coins',
+  'rt', 'rt_first_click', 'excited', 'frustrated', 'satisfied', 'anxious', 'trend_direction', 'trend_certainty',
+  'rt_trend', 'question', 'answer', 'correct', 'attempt', 'time'];
+
 function logEvent(event, fields) {
-  const row = { participant: expInfo.participant, event, time: Number(now().toFixed(3)), ...fields };
+  if (state.phase === 'tutorial') return;
+  const values = { participant: expInfo.participant, event, time: Number(now().toFixed(3)), ...fields };
+  const unknown = Object.keys(values).filter((key) => !COLUMNS.includes(key));
+  if (unknown.length) console.warn(`logEvent(${event}): not saved (unknown columns): ${unknown}`);
+  const row = Object.fromEntries(COLUMNS.map((key) => [key, values[key] ?? '']));
   for (const [key, value] of Object.entries(row)) psychoJS.experiment.addData(key, value);
   psychoJS.experiment.nextEntry();
   rows.push(row);
+}
+
+const round3 = (x) => (x === null || x === undefined ? '' : Number(x.toFixed(3)));
+const screenSide = (x) => (x < -0.3 ? 'left' : x > 0.3 ? 'right' : 'top');
+
+/**
+ * Jumps of the schedule: a value changes by trend + noise (sd 2) + sometimes a jump of 20 to 39 points; changes
+ * further than 10 points from the trend are the jumps (noise never goes past 8, jumps never below 13).
+ * Adds <name>_jump (+1 up, -1 down, 0 none) to every trial row (0 on trial 1).
+ */
+function addJumps(trials, trend) {
+  trials.forEach((row, k) => {
+    for (const name of CONFIG.options) {
+      const change = k === 0 ? 0 : row[`${name}_val`] - trials[k - 1][`${name}_val`] - trend;
+      row[`${name}_jump`] = Math.abs(change) > 10 ? Math.sign(change) : 0;
+    }
+  });
 }
 
 // ======================================================================================
@@ -517,7 +552,7 @@ async function loadSchedule() {
   const megablocks = await loadCsv(`${dir}/megablocks.csv`);
   const index = await loadCsv(`${dir}/block_index.csv`);
   const trials = await mapLimited(index, 8, (entry) => loadCsv(`${dir}/${entry.block_file}`));
-  index.forEach((entry, i) => { entry.trials = trials[i]; });
+  index.forEach((entry, i) => { entry.trials = trials[i]; addJumps(entry.trials, entry.trend); });
   return megablocks.map((mb) => ({
     ...mb,
     blocks: index.filter((b) => b.megablock === mb.megablock).sort((a, b) => a.block_in_megablock - b.block_in_megablock),
@@ -577,10 +612,6 @@ function assignBackgrounds(schedule) {
     throw new Error(`invalid environment order: ${order}`);
   }
   for (const megablock of schedule) megablock.environmentConfig = CONFIG.environments[order[megablock.environment - 1] - 1];
-  logEvent('environment_order', {
-    environment_order: order.join(' '),
-    backgrounds: order.map((k) => CONFIG.environments[k - 1].name).join(' | '),
-  });
 }
 
 /** Waits until PsychoJS has downloaded the images. */
@@ -606,6 +637,7 @@ async function runSession() {
   show(makeText('Loading...', [0, 0]));
   const schedule = await loadSchedule();
   const practiceDays = await Promise.all(CONFIG.practiceDays.map((file) => loadCsv(`${CONFIG.scheduleDir}/${file}`)));
+  practiceDays.forEach((trials) => addJumps(trials, trials[0].trend ?? 0));
   assignBackgrounds(schedule);
   await prepareRingImages();
   await imagesDownloaded();
@@ -633,8 +665,7 @@ async function welcomeScreen() {
   drawBackgroundImage(IMAGES.plainSea);
   show(makeText('Welcome to the study', [0, 0.2], 0.12),
     await makeRichText('Press [Space] to start the fishing game', [0, -0.1], 0.07));
-  const rt = await waitForAnyClick();
-  logEvent('welcome', { rt: Number(rt.toFixed(3)) });
+  await waitForAnyClick();
   clearScreen();
 }
 
@@ -644,8 +675,7 @@ async function slideScreen(key) {
   show(makeImage(slidePath(key), [0, 0], [2, 2]));
   const next = await makeNextButton();
   showButton(next);
-  const { rt } = await waitForClick([next.rect], undefined, [[KEY.space]]);
-  logEvent('instruction_slide', { phase: state.phase, slide: key, rt: Number(rt.toFixed(3)) });
+  await waitForClick([next.rect], undefined, [[KEY.space]]);
   clearScreen();
 }
 
@@ -694,7 +724,6 @@ async function runTutorial() {
   // 4. spots and end-of-day questions (slides only)
   for (const key of ['spot', 'feelings', 'trend_rating']) await slideScreen(key);
   Object.assign(state, saved);
-  logEvent('tutorial_end', {});
 }
 
 const CATCH_TIP = 'To catch a creature, press the arrow key pointing to it: [\u2190] [\u2191] or [\u2192]';
@@ -729,12 +758,11 @@ async function runPractice(days) {
   const saved = { ...state };
   state.phase = 'practice';
   for (const [k, trials] of days.entries()) {
-    const spot = { megablock: 0, environment: 0, trend: trials[0].trend ?? 0, environmentConfig: PRACTICE_SPOTS[k] };
+    const spot = { megablock: k + 1, trend: trials[0].trend ?? 0, environmentConfig: PRACTICE_SPOTS[k] };
     await newEnvironmentScreen(spot);
     await runBlock(spot, { block_in_megablock: k + 1, block_file: CONFIG.practiceDays[k], trials });
   }
   Object.assign(state, saved);
-  logEvent('practice_end', {});
   await messageScreen('End of the practice.\n\nThe coins of the practice do not count:\nyour real fishing trip starts with 0 coins.');
 }
 
@@ -748,7 +776,6 @@ async function runQuiz() {
   for (let attempt = 1; attempt <= CONFIG.quizMaxAttempts; attempt++) {
     let allCorrect = true;
     for (const question of CONFIG.quiz) allCorrect = (await quizQuestion(question, attempt)) && allCorrect;
-    logEvent('quiz_result', { attempt, passed: allCorrect });
     if (allCorrect) {
       await messageScreen('Well done, all your answers are correct!');
       return;
@@ -798,7 +825,8 @@ async function quizQuestion(question, attempt) {
     }
   }
   const correct = chosen === question.correct;
-  logEvent('quiz', { attempt, question: question.id, answer: 'ABC'[chosen], correct, rt: Number((now() - start).toFixed(3)) });
+  logEvent('quiz', { phase: 'quiz', attempt, question: question.id, answer: 'ABC'[chosen], correct: correct ? 1 : 0,
+    rt: round3(now() - start) });
   clearScreen();
   return correct;
 }
@@ -831,8 +859,6 @@ let currentEnvironment = null;  // entry of CONFIG.environments shown now
 
 async function newEnvironmentScreen(megablock) {
   currentEnvironment = megablock.environmentConfig;
-  logEvent('new_environment', { phase: state.phase, megablock: megablock.megablock, environment: megablock.environment,
-    trend: megablock.trend, background: currentEnvironment.name });
   clearScreen();
   drawBackground();
   show(makeText('A new fishing spot!', [0, 0.1], 0.12));
@@ -854,6 +880,17 @@ async function newEnvironmentScreen(megablock) {
 // BLOCK: one day of fishing
 // ======================================================================================
 
+/** Data fields of a row during the day: the day, the trial counts, and the creatures on screen (zone.shown). */
+function dayFields(zone) {
+  const { row, positionRow } = zone.shown;
+  return {
+    ...zone.info, trial_in_day: zone.trial, trial_in_session: state.trialsDone,
+    trials_left_day: zone.limit - zone.trial, trials_left_session: remainingTrials(),
+    ...Object.fromEntries(CONFIG.options.flatMap((name) => [[`${name}_val`, row[`${name}_val`]],
+      [`${name}_jump`, row[`${name}_jump`] ?? 0], [`${name}_pos`, screenSide(positionRow[`${name}_choice_width`])]])),
+  };
+}
+
 /** State of a day; `info` is copied into every data row of the day. */
 function newZone(megablock, block) {
   state.blockCount++;
@@ -863,10 +900,9 @@ function newZone(megablock, block) {
     option: null,      // creature in the net
     trial: 0,          // trials played in this block
     limit: block.trials.length,
-    info: {
-      phase: state.phase, megablock: megablock.megablock, environment: megablock.environment, trend: megablock.trend,
-      background: megablock.environmentConfig.name,
-      block: state.blockCount, block_in_megablock: block.block_in_megablock, block_file: block.block_file,
+    info: {            // the day: copied into every data row of the day
+      phase: state.phase, spot: megablock.megablock, trend: megablock.trend,
+      background: megablock.environmentConfig.name, day: state.blockCount, day_in_spot: block.block_in_megablock,
     },
   };
 }
@@ -1067,7 +1103,7 @@ async function playTrial(zone, row, positionRow = row, guide = null) {
     const previous = clickable.findIndex((c) => c.name === zone.option);
     return previous >= 0 && Math.random() < 0.7 ? previous : Math.floor(Math.random() * clickable.length);
   };
-  const { index, rt, input } = await waitForClick(clickable.map((c) => c.icon), autoChoice,
+  const { index, rt } = await waitForClick(clickable.map((c) => c.icon), autoChoice,
     clickable.map((c) => [creatureKey(c.pos)]));
   const chosen = clickable[index];
   state.trialsDone++;
@@ -1081,10 +1117,8 @@ async function playTrial(zone, row, positionRow = row, guide = null) {
   zone.option = chosen.name;
 
   logEvent('trial', {
-    ...zone.info, trial_in_block: zone.trial, trial_in_session: state.trialsDone, remaining_trials: remainingTrials(),
-    ...Object.fromEntries(creatures.flatMap((c) => [[`${c.name}_val`, c.value], [`${c.name}_x`, c.pos[0]], [`${c.name}_y`, c.pos[1]]])),
-    choice: chosen.name, choice_x: chosen.pos[0], choice_y: chosen.pos[1], rt: Number(rt.toFixed(3)), input,
-    switched, net_lost: switched ? netBefore : 0, gained, net: zone.net, goal: zone.goal, coins: state.coins,
+    ...dayFields(zone), net_creature: optionBefore, choice: chosen.name, switched: switched ? 1 : 0, gained,
+    net: zone.net, goal: zone.goal, rt: round3(rt),
   });
 
   // catch animation: a net drops on the creature and ripples spread; first half: green segment (or emptied net),
@@ -1208,7 +1242,6 @@ async function goalSettingScreen(zone, nextRow, tip = false) {
   let goalStims = [];
   let button = null;
   let firstChoiceRt = null;
-  let input = null;
 
   const setGoal = (newGoal) => {
     if (newGoal === goal) return;
@@ -1231,17 +1264,13 @@ async function goalSettingScreen(zone, nextRow, tip = false) {
   if (AUTO) {
     await wait(FAST ? 0 : 1);
     goal = snap(CONFIG.goalMin + Math.random() * (CONFIG.goalMax - CONFIG.goalMin));
-    input = 'auto';
   } else {
     takeKeys();
     confirm: while (true) {
       await nextFrame();
       if (goal === null) pulse();
-      // Space also confirms, once a goal is chosen (the goal itself: mouse or touchpad only)
-      if (takeKeys().includes(KEY.space) && goal !== null) {
-        input = 'keyboard';
-        break confirm;
-      }
+      // Space confirms, once a goal is chosen (the goal itself: mouse or touchpad only)
+      if (takeKeys().includes(KEY.space) && goal !== null) break confirm;
       if (mouse.getPressed()[0] === 1) {
         const [x, y] = mouse.getPos();
         const onGauge = Math.abs(y - GAUGE.y) < 0.1 && x >= GAUGE.left - 0.05 && x <= GAUGE.left + CONFIG.netGaugeLength + 0.05;
@@ -1260,10 +1289,9 @@ async function goalSettingScreen(zone, nextRow, tip = false) {
   const rt = now() - start;
   if (button !== null) await button.rect.press();
   zone.goal = goal;
-  logEvent('goal_setting', {
-    ...zone.info, trial_in_block: zone.trial, trial_in_session: state.trialsDone, net: zone.net, goal: zone.goal,
-    goal_first_click_rt: firstChoiceRt === null ? null : Number(firstChoiceRt.toFixed(3)), rt: Number(rt.toFixed(3)),
-    input,
+  logEvent('goal', {
+    ...dayFields(zone), net_creature: zone.option, net: zone.net, goal: zone.goal, rt: round3(rt),
+    rt_first_click: round3(firstChoiceRt),
   });
   clearScreen();
 }
@@ -1283,11 +1311,11 @@ async function probeScreen(zone, forceLeave = false) {
   const leave = makeIconButton('leave', [0.5, -0.3], 0.8);
   showButton(leave);
   // keyboard: Space = keep fishing, right arrow = leave
-  const { index, rt, input } = forceLeave
+  const { index, rt } = forceLeave
     ? { ...(await waitForClick([leave.rect], undefined, [[KEY.right]])), index: 1 }
     : await waitForClick([net.target, leave.rect], () => (Math.random() < 0.15 ? 1 : 0), [[KEY.space], [KEY.right]]);
   const decision = index === 0 ? 'continue' : 'leave';
-  logEvent('probe', { ...zone.info, trial_in_block: zone.trial, trial_in_session: state.trialsDone, net: zone.net, goal: zone.goal, decision, rt: Number(rt.toFixed(3)), input });
+  logEvent('probe', { ...dayFields(zone), net_creature: zone.option, net: zone.net, goal: zone.goal, decision, rt: round3(rt) });
   clearScreen();
   return decision;
 }
@@ -1304,9 +1332,9 @@ async function endOfBlockScreen(zone, outcome) {
   const sold = outcome === 'goal_reached';
   const coins = sold ? coinsForGoal(zone.goal) : 0;
   state.coins += coins;
-  logEvent('block_end', {
-    ...zone.info, outcome, trials_in_block: zone.trial, trial_in_session: state.trialsDone,
-    net: zone.net, goal: zone.goal, coins_gained: coins, coins: state.coins,
+  logEvent('day_end', {
+    ...zone.info, trial_in_day: zone.trial, trial_in_session: state.trialsDone, net_creature: zone.option,
+    net: zone.net, goal: zone.goal, outcome, coins_gained: coins, coins: state.coins,
   });
 
   const titles = {
@@ -1396,20 +1424,20 @@ async function sliderScreen(title, items, autoValue) {
 }
 
 async function endOfBlockRatings(zone) {
-  const info = { ...zone.info, goal: zone.goal };
   const random = (item) => item.ticks[0] + Math.random() * (item.ticks[item.ticks.length - 1] - item.ticks[0]);
 
   const emotions = ['excited', 'frustrated', 'satisfied', 'anxious'];
   let r = await sliderScreen('Right now, how much do you feel...', emotions.map((emotion, i) => (
     { question: emotion[0].toUpperCase() + emotion.slice(1), labels: ['Not at all', 'Very much'], ticks: [0, 10], y: 0.45 - i * 0.37 }
   )), random);
-  logEvent('rating_emotions', { ...info, ...Object.fromEntries(emotions.map((e, i) => [e, r.ratings[i]])), rt: Number(r.rt.toFixed(3)) });
+  const feelings = { ...Object.fromEntries(emotions.map((e, i) => [e, round3(r.ratings[i])])), rt: round3(r.rt) };
 
   r = await sliderScreen('Today, the amounts of the creatures...', [
     { question: 'Direction', labels: ['Decreased', 'Stayed stable', 'Increased'], ticks: [-1, 0, 1], y: 0.3 },
     { question: 'How sure are you?', labels: ['Not sure at all', 'Completely sure'], ticks: [0, 100], y: -0.3 },
   ], random);
-  logEvent('rating_trend', { ...info, trend_direction: r.ratings[0], trend_certainty: r.ratings[1], rt: Number(r.rt.toFixed(3)) });
+  logEvent('ratings', { ...zone.info, ...feelings, trend_direction: round3(r.ratings[0]),
+    trend_certainty: round3(r.ratings[1]), rt_trend: round3(r.rt) });
 }
 
 // ======================================================================================
@@ -1417,7 +1445,7 @@ async function endOfBlockRatings(zone) {
 // ======================================================================================
 
 async function endScreen(outcome) {
-  logEvent('session_end', { outcome, trials: state.trialsDone, blocks: state.blockCount, coins: state.coins });
+  logEvent('session_end', { phase: 'main', outcome, trial_in_session: state.trialsDone, coins: state.coins });
   if (AUTO) printAutoSummary();
   await messageScreen(`Thank you!\n\nYou earned ${state.coins} coins in total.`, 'Finish');
   sessionStatus = 'finished';
@@ -1431,18 +1459,17 @@ function printAutoSummary() {
   const count = (event, key, value) => main.filter((r) => r.event === event && (key === undefined || r[key] === value)).length;
   const summary = {
     practice_trials: practice.filter((r) => r.event === 'trial').length,
-    practice_days: practice.filter((r) => r.event === 'block_end').length,
+    practice_days: practice.filter((r) => r.event === 'day_end').length,
     trials: count('trial'),
-    blocks: count('block_end'),
-    goal_reached: count('block_end', 'outcome', 'goal_reached'),
-    abandoned: count('block_end', 'outcome', 'abandoned'),
-    block_limit: count('block_end', 'outcome', 'block_limit'),
-    no_trials_remaining: count('block_end', 'outcome', 'no_trials_remaining'),
+    days: count('day_end'),
+    goal_reached: count('day_end', 'outcome', 'goal_reached'),
+    abandoned: count('day_end', 'outcome', 'abandoned'),
+    block_limit: count('day_end', 'outcome', 'block_limit'),
+    no_trials_remaining: count('day_end', 'outcome', 'no_trials_remaining'),
     probes: count('probe'),
-    environments: count('new_environment'),
     coins: state.coins,
-    trials_per_megablock: Object.fromEntries([...new Set(main.map((r) => r.megablock).filter(Boolean))]
-      .map((m) => [m, main.filter((r) => r.event === 'trial' && r.megablock === m).length])),
+    trials_per_spot: Object.fromEntries([...new Set(main.map((r) => r.spot).filter(Boolean))]
+      .map((m) => [m, main.filter((r) => r.event === 'trial' && r.spot === m).length])),
   };
   console.log(`AUTO_SUMMARY ${JSON.stringify(summary)}`);
   document.title = `AUTO_SUMMARY ${JSON.stringify(summary)}`;
