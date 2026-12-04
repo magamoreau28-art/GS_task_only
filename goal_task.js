@@ -1251,10 +1251,9 @@ async function goalSettingScreen(zone, nextRow, tip = false) {
         }
       }
       if (goal !== null && button === null) {
-        // green check, confirmed with Space only (not by a click): "Press [Space] to confirm" next to it
+        // green check, confirmed with Space only (not by a click; the tutorial tip says so)
         button = makeIconButton('check', [0, -0.02], 0.18);
         showButton(button);
-        show(await makeRichText('Press [Space] to confirm', [0.33, -0.02], 0.055));
       }
     }
   }
