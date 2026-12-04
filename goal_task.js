@@ -6,7 +6,7 @@
  *   Main task: 9 fishing spots (megablocks, one background each); a spot ends after the day during which the session
  *              reaches its `ends_at_trial` (megablocks.csv). When the trip time (session trials) is over, the game stops
  *              and the net is lost.
- *   Day      : (block) trial 1 -> goal setting -> trials, with a "keep fishing or leave?" probe after trial 3, 5,
+ *   Day      : (block) trial 1 -> goal setting (seeing trial 2) -> trials, with a "keep fishing or leave?" probe after trial 3, 5,
  *              7... -> end of the day (goal reached / left / 20-catch limit) -> end-of-day ratings.
  *   Trial    : choice screen -> catch (the net is emptied first if the creature changed) -> fish again.
  *
@@ -369,8 +369,8 @@ function makeIconButton(icon, pos, side = 0.2) {
 
 function showButton(button) { show(button.rect, ...button.parts); }
 
-// ---- keyboard (the mouse works too; the rating sliders are mouse only). Space: continue / confirm / fish again /
-// keep fishing; arrows: creatures (left, up, right), leave (right), goal (left / right); A, B, C: quiz answers.
+// ---- keyboard (the mouse works too; the goal and the rating sliders are mouse only). Space: continue / confirm /
+// fish again / keep fishing; arrows: creatures (left, up, right), leave (right); A, B, C: quiz answers.
 const KEY = { space: 'space', left: 'ArrowLeft', up: 'ArrowUp', right: 'ArrowRight' };
 const keyQueue = [];
 window.addEventListener('keydown', (event) => {
@@ -889,16 +889,15 @@ async function runBlock(megablock, block,
 
   let outcome;
   while (true) {
-    // trial 2 keeps the positions of trial 1, seen during goal setting
     const row = (k) => block.trials[k % block.trials.length];
-    await playTrial(zone, row(zone.trial), row(zone.trial === 1 ? 0 : zone.trial), guide(zone));
+    await playTrial(zone, row(zone.trial), row(zone.trial), guide(zone));
 
     if (zone.goal !== null && zone.net >= zone.goal) { outcome = 'goal_reached'; break; }
     if (!untilGoal && remainingTrials() <= 0) { outcome = 'no_trials_remaining'; break; }
     if (!untilGoal && zone.trial >= zone.limit) { outcome = 'block_limit'; break; }
 
-    if (zone.trial === 1) {
-      await goalSettingScreen(zone, block.trials[0], goalTip);
+    if (zone.trial === 1) {   // goal after the first catch, seeing the creatures of trial 2 (a first idea of the trend)
+      await goalSettingScreen(zone, row(1), goalTip);
     } else if (forceLeave ? zone.trial === 2 : !noProbe && isProbeTrial(zone)) {
       if (await probeScreen(zone, forceLeave) === 'leave') { outcome = 'abandoned'; break; }
     } else {
@@ -980,7 +979,7 @@ function drawBackground(withPanel = true) {
     makeImage(IMAGES.bag, [0.7, 0.53], [0.07, 0.13]),
     makeText(String(state.coins), [0.8, 0.53], 0.09),
     makeRingImage(ringImages[Math.min(state.trialsDone, CONFIG.totalTrials)]),
-    makeText('Trip\ntime', [0.85, 0.36], 0.06));
+    makeText('Total\ntime', [0.85, 0.36], 0.06));
 }
 
 /** Goal box of the net gauge. */
@@ -1059,10 +1058,8 @@ async function playTrial(zone, row, positionRow = row, guide = null) {
   zone.trial++;
 
   drawScene(zone);
-  const creatures = CONFIG.options.map((name) => {
-    const pos = [positionRow[`${name}_choice_width`], positionRow[`${name}_choice_height`]];
-    return { name, pos, value: row[`${name}_val`], icon: drawCreature(name, pos, row[`${name}_val`]) };
-  });
+  zone.shown = { row, positionRow };   // shown again between catches and during goal setting
+  const creatures = drawShownCreatures(zone);
 
   if (guide) show(await makeRichText(guide.text, [0, 0.12], 0.065, TIP_RGB));
   const clickable = guide?.allowed ? creatures.filter((c) => guide.allowed.includes(c.name)) : creatures;
@@ -1152,9 +1149,19 @@ async function waitForClickAnimated(targets, onFrame, autoChoice, keys) {
   return result;
 }
 
-/** Between two catches: the net of the boat glows; Space or a click on it fishes again. */
+/** The creatures and amounts of the last trial (zone.shown); returns { name, pos, value, icon } of each. */
+function drawShownCreatures(zone) {
+  const { row, positionRow } = zone.shown;
+  return CONFIG.options.map((name) => {
+    const pos = [positionRow[`${name}_choice_width`], positionRow[`${name}_choice_height`]];
+    return { name, pos, value: row[`${name}_val`], icon: drawCreature(name, pos, row[`${name}_val`]) };
+  });
+}
+
+/** Between two catches: the creatures of the last trial stay on screen; the net of the boat glows (Space: fish again). */
 async function fishAgainButton(zone) {
   drawScene(zone);
+  drawShownCreatures(zone);
   await wait(CONFIG.fishAgainDelay);
   if (state.phase === 'tutorial') show(await makeRichText('Press [Space] to fish again.', [0, 0.15], 0.075, TIP_RGB));
   const net = makeNetButton();
@@ -1163,19 +1170,18 @@ async function fishAgainButton(zone) {
 }
 
 // ======================================================================================
-// GOAL SETTING (after trial 1): arrows or click / drag on the gauge; the creatures of trial 1 stay on screen
+// GOAL SETTING (after trial 1): click / drag on the gauge (mouse or touchpad); the creatures of trial 2 are shown
 // ======================================================================================
 
 /** Coins earned for reaching a goal. */
 const coinsForGoal = (goal) => Math.round(goal / CONFIG.pointsPerCoin);
 
-async function goalSettingScreen(zone, row, tip = false) {
+async function goalSettingScreen(zone, nextRow, tip = false) {
   drawScene(zone);
-  for (const name of CONFIG.options) {
-    drawCreature(name, [row[`${name}_choice_width`], row[`${name}_choice_height`]], row[`${name}_val`]);
-  }
+  zone.shown = { row: nextRow, positionRow: nextRow };   // the creatures of the next trial
+  drawShownCreatures(zone);
   if (tip) {
-    show(await makeRichText('Use [\u2190] [\u2192] to set your goal in the glowing band.\nLook at the coins you would earn, then press [Space] to confirm.',
+    show(await makeRichText('Click or drag in the glowing band to set your goal.\nLook at the coins you would earn, then press [Space] to confirm.',
       [0, 0.2], 0.06, TIP_RGB));
   }
   const minLength = netToLength(CONFIG.goalMin);
@@ -1202,7 +1208,6 @@ async function goalSettingScreen(zone, row, tip = false) {
   let goalStims = [];
   let button = null;
   let firstChoiceRt = null;
-  let goalStart = null;    // keyboard: first goal shown (random)
   let input = null;
 
   const setGoal = (newGoal) => {
@@ -1232,20 +1237,10 @@ async function goalSettingScreen(zone, row, tip = false) {
     confirm: while (true) {
       await nextFrame();
       if (goal === null) pulse();
-      // keyboard: the first arrow press shows a random goal (no anchor; saved as goal_start), then each press moves
-      // it one step; Space confirms
-      for (const key of takeKeys()) {
-        if (key === KEY.left || key === KEY.right) {
-          if (goal === null) {
-            goalStart = snap(CONFIG.goalMin + Math.random() * (CONFIG.goalMax - CONFIG.goalMin));
-            setGoal(goalStart);
-          } else {
-            setGoal(snap(goal + (key === KEY.right ? 1 : -1) * CONFIG.goalStep));
-          }
-        } else if (key === KEY.space && goal !== null) {
-          input = 'keyboard';
-          break confirm;
-        }
+      // Space also confirms, once a goal is chosen (the goal itself: mouse or touchpad only)
+      if (takeKeys().includes(KEY.space) && goal !== null) {
+        input = 'keyboard';
+        break confirm;
       }
       if (mouse.getPressed()[0] === 1) {
         const [x, y] = mouse.getPos();
@@ -1256,10 +1251,11 @@ async function goalSettingScreen(zone, row, tip = false) {
         }
       }
       if (goal !== null && button === null) {
+        // green check, confirmed with Space only (not by a click): "Press [Space] to confirm" next to it
         button = makeIconButton('check', [0, -0.02], 0.18);
         showButton(button);
+        show(await makeRichText('Press [Space] to confirm', [0.33, -0.02], 0.055));
       }
-      if (button !== null && mouse.getPressed()[0] === 1 && button.rect.contains(mouse)) { input = 'mouse'; break; }
     }
   }
   const rt = now() - start;
@@ -1268,7 +1264,7 @@ async function goalSettingScreen(zone, row, tip = false) {
   logEvent('goal_setting', {
     ...zone.info, trial_in_block: zone.trial, trial_in_session: state.trialsDone, net: zone.net, goal: zone.goal,
     goal_first_click_rt: firstChoiceRt === null ? null : Number(firstChoiceRt.toFixed(3)), rt: Number(rt.toFixed(3)),
-    goal_start: goalStart, input,
+    input,
   });
   clearScreen();
 }
