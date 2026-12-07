@@ -1580,7 +1580,8 @@ async function endOfBlockRatings(zone) {
 async function endScreen(outcome) {
   logEvent('session_end', { phase: 'main', outcome, trial_in_session: state.trialsDone, coins: state.coins });
   if (AUTO) printAutoSummary();
-  await messageScreen(`Thank you!\n\nYou earned ${state.coins} coins in total.`, 'Finish');
+  await messageScreen(`Thank you for playing!\n\nDuring your fishing trip, you earned ${state.coins} coins.\n\n`
+    + 'You will receive a bonus payment based on the coins you earned.', 'Finish');
   sessionStatus = 'finished';
   await quitAndSave('Your data have been saved.', true);
 }
