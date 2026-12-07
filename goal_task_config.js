@@ -13,6 +13,10 @@ export const CONFIG = {
   tutorialValues: { octopus: 120, fish: 195, stingray: 85 },
   tutorialWiggle: 8,
   tutorialPositions: { octopus: [-0.7, -0.2], fish: [0, 0.45], stingray: [0.7, -0.2] },
+  // Practice and main task: the creatures keep the same places during a day, so the changes of their amounts are easy
+  // to follow; at each new day they get new places, drawn at random among these slots (left, top, right) and never
+  // the same arrangement as the day before. The positions of the schedule files are not used.
+  creatureSlots: [[-0.7, -0.2], [0, 0.45], [0.7, -0.2]],
   // Practice: one day at each spot (amounts increasing, decreasing, stable); coins and trip time not counted.
   // practiceSpots: names of CONFIG.environments.
   practiceDays: ['practice/practice_day1.csv', 'practice/practice_day2.csv', 'practice/practice_day3.csv'],

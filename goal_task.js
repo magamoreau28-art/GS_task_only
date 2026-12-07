@@ -907,14 +907,37 @@ function newZone(megablock, block) {
   };
 }
 
+let previousLayout = null;   // places of the creatures on the previous day (JSON), so that the next day differs
+
 /**
- * One day of fishing. Tutorial options: guide(zone): instruction of the next catch; goalTip: instruction for the
+ * Places of the creatures for a new day: a random arrangement of CONFIG.creatureSlots, different from the previous
+ * day's. Returned as a position row ({ <name>_choice_width, <name>_choice_height }) used for every trial of the day.
+ */
+function newDayLayout() {
+  let layout;
+  do {
+    const slots = [...CONFIG.creatureSlots];
+    for (let i = slots.length - 1; i > 0; i--) {   // Fisher-Yates shuffle
+      const j = Math.floor(Math.random() * (i + 1));
+      [slots[i], slots[j]] = [slots[j], slots[i]];
+    }
+    layout = Object.fromEntries(CONFIG.options.flatMap((name, i) => [
+      [`${name}_choice_width`, slots[i][0]], [`${name}_choice_height`, slots[i][1]]]));
+  } while (JSON.stringify(layout) === previousLayout);
+  previousLayout = JSON.stringify(layout);
+  return layout;
+}
+
+/**
+ * One day of fishing. The creatures stay at the same places during the day (zone.layout, new places each day; the
+ * tutorial keeps its fixed positions). Tutorial options: guide(zone): instruction of the next catch; goalTip: instruction for the
  * goal; noProbe: no "keep fishing or leave?"; forceLeave: the question after catch 2, only "Leave"; untilGoal: the
  * day ends only when the goal is reached (no catch or trip time limit).
  */
 async function runBlock(megablock, block,
   { guide = () => null, goalTip = false, noProbe = false, forceLeave = false, untilGoal = false } = {}) {
   const zone = newZone(megablock, block);
+  zone.layout = state.phase === 'tutorial' ? null : newDayLayout();
 
   // new day: rising sun button
   drawScene(zone);
@@ -926,7 +949,7 @@ async function runBlock(megablock, block,
   let outcome;
   while (true) {
     const row = (k) => block.trials[k % block.trials.length];
-    await playTrial(zone, row(zone.trial), row(zone.trial), guide(zone));
+    await playTrial(zone, row(zone.trial), zone.layout ?? row(zone.trial), guide(zone));
 
     if (zone.goal !== null && zone.net >= zone.goal) { outcome = 'goal_reached'; break; }
     if (!untilGoal && remainingTrials() <= 0) { outcome = 'no_trials_remaining'; break; }
@@ -1212,7 +1235,7 @@ const coinsForGoal = (goal) => Math.round(goal / CONFIG.pointsPerCoin);
 
 async function goalSettingScreen(zone, nextRow, tip = false) {
   drawScene(zone);
-  zone.shown = { row: nextRow, positionRow: nextRow };   // the creatures of the next trial
+  zone.shown = { row: nextRow, positionRow: zone.layout ?? nextRow };   // the creatures of the next trial
   drawShownCreatures(zone);
   if (tip) {
     show(await makeRichText('Click or drag in the glowing band to set your goal.\nLook at the coins you would earn, then press [Space] to confirm.',
