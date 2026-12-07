@@ -64,14 +64,14 @@ flowScheduler.add(() => {
   psychoJS.experiment.dataFileName = `data/${expInfo.participant}_${expName}_${expInfo.date}`;
   runSession().then(
     () => { sessionStatus = 'finished'; },
-    (error) => { console.error(error); sessionStatus = 'error'; psychoJS.quit({ message: `Error: ${error}`, isCompleted: false }); },
+    (error) => { console.error(error); sessionStatus = 'error'; quitAndSave(`Error: ${error}`, false); },
   );
   return Scheduler.Event.NEXT;
 });
 flowScheduler.add(() => {
   if (psychoJS.eventManager.getKeys({ keyList: ['escape'] }).length > 0) {
     sessionStatus = 'escaped';
-    psychoJS.quit({ message: 'The task was stopped (Escape).', isCompleted: false });
+    quitAndSave('The task was stopped (Escape).', false);
     return Scheduler.Event.QUIT;
   }
   const waiters = frameWaiters;
@@ -379,6 +379,7 @@ window.addEventListener('keydown', (event) => {
   const key = event.key === ' ' ? KEY.space : event.key.length === 1 ? event.key.toLowerCase() : event.key;
   if (key === KEY.space || key.startsWith('Arrow')) event.preventDefault();   // no page scrolling
   if (event.repeat && !key.startsWith('Arrow')) return;   // holding Space does not skip screens
+  if (paused) return;   // keys pressed on the pause screen do not reach the task
   keyQueue.push(key);
 });
 /** Key presses since the last call (oldest first). */
@@ -472,6 +473,7 @@ window.taskData = rows;  // for checking in the console
 //   probe     : "keep fishing or leave?" (creatures: those of the last trial, seen just before)
 //   day_end   : end of the day (outcome, coins);  ratings: end-of-day ratings (main task)
 //   quiz      : one quiz answer;  session_end: end of the session
+//   pause     : full screen left during the task (decision continue / stop, rt = duration of the pause)
 // Tutorial screens are not saved. Booleans are 1 / 0; rt in seconds; time: seconds since the page was opened.
 const COLUMNS = ['participant', 'event', 'phase', 'spot', 'trend', 'background', 'day', 'day_in_spot',
   'trial_in_day', 'trial_in_session', 'trials_left_day', 'trials_left_session',
@@ -489,7 +491,115 @@ function logEvent(event, fields) {
   for (const [key, value] of Object.entries(row)) psychoJS.experiment.addData(key, value);
   psychoJS.experiment.nextEntry();
   rows.push(row);
+  saveBackup();
 }
+
+// ---- saving the data when the task is stopped before the end ----------------------------------------------------
+// PsychoJS downloads the data file when the task ends or is stopped with Escape. In full screen, the browser uses the
+// first Escape to leave full screen and the page does not see it: leaving full screen therefore opens a pause screen
+// (continue, or stop and download the data). The rows are also copied to the browser storage after every event; if
+// the tab is closed before the end, the next opening of the task offers to download them.
+
+const BACKUP_KEY = 'goal_task_unfinished_session';
+let paused = false;
+
+function saveBackup() {
+  try {
+    localStorage.setItem(BACKUP_KEY, JSON.stringify({
+      file: psychoJS.experiment.dataFileName, participant: expInfo.participant, date: expInfo.date, rows,
+    }));
+  } catch (e) { /* storage full or blocked: the backup is only a safety net */ }
+}
+
+function clearBackup() {
+  try { localStorage.removeItem(BACKUP_KEY); } catch (e) { /* see saveBackup */ }
+}
+
+/** Ends the task: PsychoJS downloads the data file; the backup is no longer needed. */
+function quitAndSave(message, isCompleted) {
+  clearBackup();
+  if (overlay) overlay.remove();
+  return psychoJS.quit({ message, isCompleted });
+}
+
+/** Downloads rows (objects with the COLUMNS keys) as a CSV file. */
+function downloadCsv(rowsToSave, fileName) {
+  const cell = (value) => (/[",\n]/.test(String(value)) ? `"${String(value).replace(/"/g, '""')}"` : String(value));
+  const text = [COLUMNS.join(','), ...rowsToSave.map((row) => COLUMNS.map((key) => cell(row[key] ?? '')).join(','))].join('\n');
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(new Blob([text], { type: 'text/csv' }));
+  link.download = `${fileName.replace(/^data\//, '')}.csv`;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+}
+
+let overlay = null;
+
+/** HTML panel over the task, with a message and buttons ([label, onClick] pairs). */
+function showOverlay(message, buttons) {
+  if (overlay) overlay.remove();
+  overlay = document.createElement('div');
+  overlay.style.cssText = 'position:fixed;inset:0;z-index:10000;display:flex;flex-direction:column;align-items:center;'
+    + 'justify-content:center;gap:28px;background:rgba(10,30,50,0.92);color:white;font:22px Arial,sans-serif;'
+    + 'text-align:center;padding:24px;';
+  const text = document.createElement('div');
+  text.style.whiteSpace = 'pre-line';
+  text.textContent = message;
+  const row = document.createElement('div');
+  row.style.cssText = 'display:flex;gap:20px;flex-wrap:wrap;justify-content:center;';
+  for (const [label, onClick] of buttons) {
+    const button = document.createElement('button');
+    button.textContent = label;
+    button.style.cssText = 'font:20px Arial,sans-serif;padding:12px 24px;border-radius:8px;border:2px solid white;'
+      + 'background:rgba(255,255,255,0.15);color:white;cursor:pointer;';
+    button.addEventListener('click', onClick);
+    row.appendChild(button);
+  }
+  overlay.append(text, row);
+  document.body.appendChild(overlay);
+}
+
+/** Leaving full screen (Escape) during the task: pause screen. */
+function onFullscreenChange() {
+  const fullscreen = document.fullscreenElement || document.webkitFullscreenElement;
+  if (fullscreen || AUTO || paused || sessionStatus !== 'running' || !expInfo.date) return;
+  paused = true;
+  const start = now();
+  const resume = (decision) => {
+    paused = false;
+    overlay.remove();
+    overlay = null;
+    logEvent('pause', { phase: state.phase, decision, rt: round3(now() - start), trial_in_session: state.trialsDone });
+  };
+  showOverlay('The game is paused (you left full screen).', [
+    ['Continue the game', () => {
+      resume('continue');
+      const root = document.documentElement;
+      (root.requestFullscreen || root.webkitRequestFullscreen)?.call(root)?.catch?.(() => {});
+    }],
+    ['Stop and download my data', () => {
+      resume('stop');
+      sessionStatus = 'escaped';
+      quitAndSave('The task was stopped. Your data file has been downloaded.', false);
+    }],
+  ]);
+}
+document.addEventListener('fullscreenchange', onFullscreenChange);
+document.addEventListener('webkitfullscreenchange', onFullscreenChange);
+
+/** At page opening: data of an unfinished session in this browser are offered for download. */
+function offerUnfinishedSession() {
+  let backup = null;
+  try { backup = JSON.parse(localStorage.getItem(BACKUP_KEY)); } catch (e) { return; }
+  if (!backup?.rows?.length) return;
+  const who = backup.participant ? ` (participant ${backup.participant}, ${backup.date})` : '';
+  showOverlay(`A previous session${who} was stopped before the end.\nIts data were kept in this browser.`, [
+    ['Download its data', () => { downloadCsv(backup.rows, backup.file || 'unfinished_session'); clearBackup(); overlay.remove(); overlay = null; }],
+    ['Discard them', () => { clearBackup(); overlay.remove(); overlay = null; }],
+  ]);
+}
+offerUnfinishedSession();
 
 const round3 = (x) => (x === null || x === undefined ? '' : Number(x.toFixed(3)));
 const screenSide = (x) => (x < -0.3 ? 'left' : x > 0.3 ? 'right' : 'top');
@@ -1472,7 +1582,7 @@ async function endScreen(outcome) {
   if (AUTO) printAutoSummary();
   await messageScreen(`Thank you!\n\nYou earned ${state.coins} coins in total.`, 'Finish');
   sessionStatus = 'finished';
-  await psychoJS.quit({ message: 'Your data have been saved.', isCompleted: true });
+  await quitAndSave('Your data have been saved.', true);
 }
 
 /** Auto mode: summary of the session in the console and the page title. */
