@@ -6,6 +6,11 @@ export const CONFIG = {
   // Previous schedule (jumps 15 %, 20-39 points): 'schedules_fmri' (kept unchanged; put it back here to use it).
   scheduleDir: 'schedules_fmri_p20_seed311',
 
+  // Online data saving: URL of the Google Apps Script web app (tools/save_to_drive.gs), which saves each data file in a
+  // Google Drive folder. At the end (or when the task is stopped), the data file is sent there; it is also downloaded
+  // as before. '' = download only.
+  dataUploadUrl: 'https://script.google.com/macros/s/AKfycbwrTTp8Ld0NEct50JARKQ-07-BYoGK3Bh1HFpedm3Ly5-D6P0wKgz8Le_QIhxudmG2KZQ/exec',
+
   // Session
   totalTrials: 400,          // trip time: the game stops after this number of trials, even mid-day
 

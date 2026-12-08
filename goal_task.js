@@ -515,19 +515,51 @@ function clearBackup() {
   try { localStorage.removeItem(BACKUP_KEY); } catch (e) { /* see saveBackup */ }
 }
 
-/** Ends the task: PsychoJS downloads the data file; the backup is no longer needed. */
-function quitAndSave(message, isCompleted) {
-  clearBackup();
+/** Ends the task: the data are sent to Google Drive (if CONFIG.dataUploadUrl is set), then PsychoJS downloads the
+ * data file (kept as a backup); the browser backup is no longer needed. */
+async function quitAndSave(message, isCompleted) {
   if (overlay) overlay.remove();
+  if (CONFIG.dataUploadUrl && !AUTO && rows.length > 0) {
+    showOverlay('Saving your data, please wait...', []);
+    const sent = await uploadData();
+    overlay.remove();
+    overlay = null;
+    if (!sent) message += '\n\nThe data could not be sent online: please send the downloaded file to the experimenter.';
+  }
+  clearBackup();
   return psychoJS.quit({ message, isCompleted });
+}
+
+/** Sends the data file to the Google Apps Script web app CONFIG.dataUploadUrl (tools/save_to_drive.gs), which saves
+ * it in a Google Drive folder. text/plain avoids the CORS preflight that Apps Script does not answer. */
+async function uploadData() {
+  const extra = { date: expInfo.date, expName };
+  const text = csvText(rows.map((row) => ({ ...row, ...extra })), [...COLUMNS, 'date', 'expName']);
+  try {
+    const response = await fetch(CONFIG.dataUploadUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain' },
+      body: JSON.stringify({ filename: `${psychoJS.experiment.dataFileName.replace(/^data\//, '')}.csv`, data: text }),
+      signal: AbortSignal.timeout(30000),
+    });
+    const answer = await response.text();
+    if (answer !== 'ok') console.error('Data upload:', response.status, answer);
+    return answer === 'ok';
+  } catch (error) {
+    console.error('Data upload:', error);
+    return false;
+  }
+}
+
+function csvText(rowsToSave, columns = COLUMNS) {
+  const cell = (value) => (/[",\n]/.test(String(value)) ? `"${String(value).replace(/"/g, '""')}"` : String(value));
+  return [columns.join(','), ...rowsToSave.map((row) => columns.map((key) => cell(row[key] ?? '')).join(','))].join('\n');
 }
 
 /** Downloads rows (objects with the COLUMNS keys) as a CSV file. */
 function downloadCsv(rowsToSave, fileName) {
-  const cell = (value) => (/[",\n]/.test(String(value)) ? `"${String(value).replace(/"/g, '""')}"` : String(value));
-  const text = [COLUMNS.join(','), ...rowsToSave.map((row) => COLUMNS.map((key) => cell(row[key] ?? '')).join(','))].join('\n');
   const link = document.createElement('a');
-  link.href = URL.createObjectURL(new Blob([text], { type: 'text/csv' }));
+  link.href = URL.createObjectURL(new Blob([csvText(rowsToSave)], { type: 'text/csv' }));
   link.download = `${fileName.replace(/^data\//, '')}.csv`;
   document.body.appendChild(link);
   link.click();
@@ -1149,7 +1181,7 @@ function drawBackground(withPanel = true) {
     makeImage(IMAGES.bag, [0.7, 0.53], [0.07, 0.13]),
     makeText(String(state.coins), [0.8, 0.53], 0.09),
     makeRingImage(ringImages[Math.min(state.trialsDone, CONFIG.totalTrials)]),
-    makeText('Total\ntime', [0.85, 0.36], 0.06));
+    makeText('Expedition\ntime', [0.855, 0.36], 0.05));
 }
 
 /** Goal box of the net gauge. */
