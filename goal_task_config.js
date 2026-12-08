@@ -2,7 +2,9 @@
 
 export const CONFIG = {
   // Schedule exported by Simulation/schedule.py: the same for every participant (only the backgrounds change).
-  scheduleDir: 'schedules_fmri',
+  // schedules_fmri_p20_seed311: jumps on 20 % of trials, 45-78 points (Simulation/make_schedule_candidates.py).
+  // Previous schedule (jumps 15 %, 20-39 points): 'schedules_fmri' (kept unchanged; put it back here to use it).
+  scheduleDir: 'schedules_fmri_p20_seed311',
 
   // Session
   totalTrials: 400,          // trip time: the game stops after this number of trials, even mid-day
@@ -45,7 +47,7 @@ export const CONFIG = {
     {
       id: 'spots', image: 'images/quiz/quiz_3.jpg',
       question: 'You will fish at several fishing spots.\nWhich statement is true?',
-      answers: ['Each spot has its own conditions, during the day the amounts of creatures can change differently from one spot to another.',
+      answers: ['Each spot has its own trend, common to the three creatures, and it can differ from one spot to another.',
         'All spots are the same, the amounts of creatures change in the same way everywhere.',
         'The amounts of creatures never change during a day.'],
       correct: 0,

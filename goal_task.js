@@ -468,7 +468,7 @@ const rows = [];
 window.taskData = rows;  // for checking in the console
 
 // Columns of the data file, in this order on every row (empty when they do not apply to the event). One row per event:
-//   trial     : one catch (values, jumps and positions of the 3 creatures on screen, choice, net after the catch)
+//   trial     : one catch (values, jump sizes and positions of the 3 creatures on screen, choice, net after the catch)
 //   goal      : goal setting after trial 1 (creatures on screen: those of trial 2)
 //   probe     : "keep fishing or leave?" (creatures: those of the last trial, seen just before)
 //   day_end   : end of the day (outcome, coins);  ratings: end-of-day ratings (main task)
@@ -605,15 +605,16 @@ const round3 = (x) => (x === null || x === undefined ? '' : Number(x.toFixed(3))
 const screenSide = (x) => (x < -0.3 ? 'left' : x > 0.3 ? 'right' : 'top');
 
 /**
- * Jumps of the schedule: a value changes by trend + noise (sd 2) + sometimes a jump of 20 to 39 points; changes
- * further than 10 points from the trend are the jumps (noise never goes past 8, jumps never below 13).
- * Adds <name>_jump (+1 up, -1 down, 0 none) to every trial row (0 on trial 1).
+ * Jumps of the schedule: a value changes by trend + noise (sd 2) + sometimes a jump (45 to 78 points in
+ * schedules_fmri_p20_seed311); changes further than 10 points from the trend are the jumps (noise never goes past 8).
+ * Adds <name>_jump to every trial row: the size of the jump in points (change minus trend: positive up, negative
+ * down; it includes the noise of that trial), 0 when there is none (and on trial 1).
  */
 function addJumps(trials, trend) {
   trials.forEach((row, k) => {
     for (const name of CONFIG.options) {
       const change = k === 0 ? 0 : row[`${name}_val`] - trials[k - 1][`${name}_val`] - trend;
-      row[`${name}_jump`] = Math.abs(change) > 10 ? Math.sign(change) : 0;
+      row[`${name}_jump`] = Math.abs(change) > 10 ? Number(change.toFixed(2)) : 0;
     }
   });
 }
@@ -1565,7 +1566,7 @@ async function endOfBlockRatings(zone) {
   )), random);
   const feelings = { ...Object.fromEntries(emotions.map((e, i) => [e, round3(r.ratings[i])])), rt: round3(r.rt) };
 
-  r = await sliderScreen('Today, the amounts of the creatures...', [
+  r = await sliderScreen('In this fishing spot, the amounts of the creatures...', [
     { question: 'Direction', labels: ['Decreased', 'Stayed stable', 'Increased'], ticks: [-1, 0, 1], y: 0.3 },
     { question: 'How sure are you?', labels: ['Not sure at all', 'Completely sure'], ticks: [0, 100], y: -0.3 },
   ], random);
