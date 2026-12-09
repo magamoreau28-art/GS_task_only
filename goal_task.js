@@ -174,8 +174,11 @@ function clearScreen() {
 
 /** Full-screen background image. */
 function drawBackgroundImage(file) {
-  if (!backgroundStims[file]) backgroundStims[file] = makeImage(file, [0, 0], [2, 2]);
-  backgroundStim = backgroundStims[file];
+  // kept per window size: PsychoJS resizes only the stimuli on screen, so a background made before the window changed
+  // size (e.g. the plain sea of the welcome screen, before full screen) would no longer cover the screen
+  const key = `${file}@${psychoJS.window.size.join('x')}`;
+  if (!backgroundStims[key]) backgroundStims[key] = makeImage(file, [0, 0], [2, 2]);
+  backgroundStim = backgroundStims[key];
   backgroundStim.setAutoDraw(true);
 }
 
