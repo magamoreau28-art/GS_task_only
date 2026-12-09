@@ -10,7 +10,8 @@
  *              7... -> end of the day (goal reached / left / 20-catch limit) -> end-of-day ratings.
  *   Trial    : choice screen -> catch (the net is emptied first if the creature changed) -> fish again.
  *
- * URL options (testing):  ?participant=XYZ  skips the participant dialog;  ?auto=1  plays automatically;
+ * Participant id: an anonymous code drawn at random at each opening (e.g. P-7K3QX9MD), shown on the end screen.
+ * URL options (testing):  ?participant=XYZ  uses XYZ as the id instead;  ?auto=1  plays automatically;
  *   ?fast=1  shortens all durations;  ?speed=2  twice as fast;  ?megablock=N  skips the instructions, the practice
  *   and the quiz and starts at spot N;  ?practice=1  starts at the practice;  ?quiz=1  starts at the quiz;
  *   ?envorder=3,1,2,...  imposes the order of the backgrounds.
@@ -31,7 +32,13 @@ const FAST = SPEED_UP ? false : URL_PARAMS.has('fast') ? URL_PARAMS.get('fast') 
 const SPEED = SPEED_UP ? 1 / SPEED_UP : FAST ? 0.02 : 1;  // multiplies every duration
 
 const expName = 'goal_task';
-const expInfo = { participant: URL_PARAMS.get('participant') || '' };
+/** Anonymous participant code: 'P-' + 8 random characters (no 0/O, 1/I/L, to be read and copied without errors). */
+function anonymousId() {
+  const letters = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+  const random = crypto.getRandomValues(new Uint32Array(8));
+  return `P-${Array.from(random, (n) => letters[n % letters.length]).join('')}`;
+}
+const expInfo = { participant: URL_PARAMS.get('participant') || anonymousId() };
 
 // ======================================================================================
 // PsychoJS set-up
@@ -47,12 +54,21 @@ psychoJS.openWindow({
 });
 
 const flowScheduler = new Scheduler(psychoJS);
-const cancelScheduler = new Scheduler(psychoJS);
-if (expInfo.participant) {
-  psychoJS.schedule(flowScheduler);
-} else {
-  psychoJS.schedule(psychoJS.gui.DlgFromDict({ dictionary: expInfo, title: 'Fishing game' }));
-  psychoJS.scheduleCondition(() => psychoJS.gui.dialogComponent.button === 'OK', flowScheduler, cancelScheduler);
+psychoJS.schedule(flowScheduler);  // no participant dialog: the id is given automatically
+
+// Full screen at the first click or key press (the welcome screen): browsers allow it only in reply to the
+// participant's action, which the OK of the participant dialog used to provide.
+function enterFullscreenOnce() {
+  document.removeEventListener('pointerdown', enterFullscreenOnce, true);
+  document.removeEventListener('keydown', enterFullscreenOnce, true);
+  const root = document.documentElement;
+  if (!document.fullscreenElement && !document.webkitFullscreenElement) {
+    (root.requestFullscreen || root.webkitRequestFullscreen)?.call(root)?.catch?.(() => {});
+  }
+}
+if (!AUTO) {
+  document.addEventListener('pointerdown', enterFullscreenOnce, true);
+  document.addEventListener('keydown', enterFullscreenOnce, true);
 }
 
 // The task runs in runSession; this scheduler only advances it one frame at a time.
@@ -79,7 +95,6 @@ flowScheduler.add(() => {
   waiters.forEach((resolve) => resolve());
   return sessionStatus === 'running' ? Scheduler.Event.FLIP_REPEAT : Scheduler.Event.NEXT;
 });
-cancelScheduler.add(() => { psychoJS.quit({ message: 'Cancelled.', isCompleted: false }); return Scheduler.Event.QUIT; });
 
 // ---- images (all downloaded before the task starts) ---------------------------------
 
@@ -1614,7 +1629,8 @@ async function endScreen(outcome) {
   logEvent('session_end', { phase: 'main', outcome, trial_in_session: state.trialsDone, coins: state.coins });
   if (AUTO) printAutoSummary();
   await messageScreen(`Thank you for playing!\n\nDuring your fishing expedition, you earned ${state.coins} coins.\n\n`
-    + 'You will receive a bonus payment based on the coins you earned.', 'Finish');
+    + 'You will receive a bonus payment based on the coins you earned.\n\n'
+    + `Your participant code: ${expInfo.participant}`, 'Finish');
   sessionStatus = 'finished';
   await quitAndSave('Your data have been saved.', true);
 }
