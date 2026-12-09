@@ -510,10 +510,11 @@ function logEvent(event, fields) {
 }
 
 // ---- saving the data when the task is stopped before the end ----------------------------------------------------
-// PsychoJS downloads the data file when the task ends or is stopped with Escape. In full screen, the browser uses the
-// first Escape to leave full screen and the page does not see it: leaving full screen therefore opens a pause screen
-// (continue, or stop and download the data). The rows are also copied to the browser storage after every event; if
-// the tab is closed before the end, the next opening of the task offers to download them.
+// When the task ends or is stopped, the data file is sent to Google Drive (CONFIG.dataUploadUrl); it is downloaded on
+// the participant's computer only if it could not be sent (or if no dataUploadUrl is set). In full screen, the browser
+// uses the first Escape to leave full screen and the page does not see it: leaving full screen therefore opens a pause
+// screen (continue, or stop). The rows are also copied to the browser storage after every event; if the tab is closed
+// before the end, the next opening of the task in this browser sends them to Google Drive.
 
 const BACKUP_KEY = 'goal_task_unfinished_session';
 let paused = false;
@@ -530,8 +531,8 @@ function clearBackup() {
   try { localStorage.removeItem(BACKUP_KEY); } catch (e) { /* see saveBackup */ }
 }
 
-/** Ends the task: the data are sent to Google Drive (if CONFIG.dataUploadUrl is set), then PsychoJS downloads the
- * data file (kept as a backup); the browser backup is no longer needed. */
+/** Ends the task: the data are sent to Google Drive (if CONFIG.dataUploadUrl is set). PsychoJS downloads the data
+ * file only if they could not be sent; the browser backup is no longer needed. */
 async function quitAndSave(message, isCompleted) {
   if (overlay) overlay.remove();
   if (CONFIG.dataUploadUrl && !AUTO && rows.length > 0) {
@@ -539,7 +540,8 @@ async function quitAndSave(message, isCompleted) {
     const sent = await uploadData();
     overlay.remove();
     overlay = null;
-    if (!sent) message += '\n\nThe data could not be sent online: please send the downloaded file to the experimenter.';
+    if (sent) psychoJS._saveResults = false;  // sent: no download on the participant's computer
+    else message += '\n\nThe data could not be sent online: please send the downloaded file to the experimenter.';
   }
   clearBackup();
   return psychoJS.quit({ message, isCompleted });
@@ -547,14 +549,14 @@ async function quitAndSave(message, isCompleted) {
 
 /** Sends the data file to the Google Apps Script web app CONFIG.dataUploadUrl (tools/save_to_drive.gs), which saves
  * it in a Google Drive folder. text/plain avoids the CORS preflight that Apps Script does not answer. */
-async function uploadData() {
-  const extra = { date: expInfo.date, expName };
-  const text = csvText(rows.map((row) => ({ ...row, ...extra })), [...COLUMNS, 'date', 'expName']);
+async function uploadData(rowsToSend = rows, file = psychoJS.experiment.dataFileName, date = expInfo.date) {
+  const extra = { date, expName };
+  const text = csvText(rowsToSend.map((row) => ({ ...row, ...extra })), [...COLUMNS, 'date', 'expName']);
   try {
     const response = await fetch(CONFIG.dataUploadUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'text/plain' },
-      body: JSON.stringify({ filename: `${psychoJS.experiment.dataFileName.replace(/^data\//, '')}.csv`, data: text }),
+      body: JSON.stringify({ filename: `${file.replace(/^data\//, '')}.csv`, data: text }),
       signal: AbortSignal.timeout(30000),
     });
     const answer = await response.text();
@@ -625,20 +627,47 @@ function onFullscreenChange() {
       const root = document.documentElement;
       (root.requestFullscreen || root.webkitRequestFullscreen)?.call(root)?.catch?.(() => {});
     }],
-    ['Stop and download my data', () => {
+    ['Stop the game', () => {
       resume('stop');
       sessionStatus = 'escaped';
-      quitAndSave('The task was stopped. Your data file has been downloaded.', false);
+      quitAndSave('The task was stopped.', false);
     }],
   ]);
 }
 document.addEventListener('fullscreenchange', onFullscreenChange);
 document.addEventListener('webkitfullscreenchange', onFullscreenChange);
 
-/** At page opening: data of an unfinished session in this browser are offered for download. */
-function offerUnfinishedSession() {
+/** At page opening: data of an unfinished session in this browser are sent to Google Drive, without asking the
+ * participant. They are first moved to a list of unsent sessions (the new session uses BACKUP_KEY for its own
+ * backup) and stay there until they are sent: a failed upload is tried again at the next opening. Without
+ * dataUploadUrl, they are offered for download. */
+const UNSENT_KEY = 'goal_task_unsent_sessions';
+
+async function offerUnfinishedSession() {
   let backup = null;
   try { backup = JSON.parse(localStorage.getItem(BACKUP_KEY)); } catch (e) { return; }
+  if (CONFIG.dataUploadUrl) {
+    if (AUTO) return;
+    let unsent = [];
+    try {
+      unsent = JSON.parse(localStorage.getItem(UNSENT_KEY)) || [];
+      if (backup?.rows?.length) {
+        unsent.push(backup);
+        localStorage.setItem(UNSENT_KEY, JSON.stringify(unsent));
+        clearBackup();
+      }
+    } catch (e) { return; }
+    const failed = [];
+    for (const session of unsent) {
+      const file = `${session.file || 'data/unfinished_session'}_unfinished`;
+      if (!(await uploadData(session.rows, file, session.date))) failed.push(session);
+    }
+    try {
+      if (failed.length) localStorage.setItem(UNSENT_KEY, JSON.stringify(failed));
+      else localStorage.removeItem(UNSENT_KEY);
+    } catch (e) { /* see saveBackup */ }
+    return;
+  }
   if (!backup?.rows?.length) return;
   const who = backup.participant ? ` (participant ${backup.participant}, ${backup.date})` : '';
   showOverlay(`A previous session${who} was stopped before the end.\nIts data were kept in this browser.`, [

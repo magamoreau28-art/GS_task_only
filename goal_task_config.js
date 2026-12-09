@@ -7,8 +7,8 @@ export const CONFIG = {
   scheduleDir: 'schedules_fmri_p20_seed311',
 
   // Online data saving: URL of the Google Apps Script web app (tools/save_to_drive.gs), which saves each data file in a
-  // Google Drive folder. At the end (or when the task is stopped), the data file is sent there; it is also downloaded
-  // as before. '' = download only.
+  // Google Drive folder. At the end (or when the task is stopped), the data file is sent there; it is downloaded
+  // on the participant's computer only if it could not be sent. '' = download only.
   dataUploadUrl: 'https://script.google.com/macros/s/AKfycbwrTTp8Ld0NEct50JARKQ-07-BYoGK3Bh1HFpedm3Ly5-D6P0wKgz8Le_QIhxudmG2KZQ/exec',
 
   // Session
