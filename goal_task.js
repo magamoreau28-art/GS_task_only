@@ -301,12 +301,14 @@ async function makeRichText(text, pos, height = 0.06, colour = [1, 1, 1]) {
   const canvas = document.createElement('canvas');
   const ctx = canvas.getContext('2d');
   const font = `${fontPx}px ${TEXT_FONT}`;
-  const lines = text.split('\n').map((line) => line.split(/(\[[^\]]+\])/).filter((part) => part !== '').map((part) => {
+  const lines = text.split('\n').map((line) => line.split(/(\[[^\]]+\]|\*\*[^*]+\*\*)/).filter((part) => part !== '').map((part) => {
     const isKey = part.startsWith('[');
-    const label = isKey ? part.slice(1, -1) : part;
-    ctx.font = isKey ? `${keyFont}px ${TEXT_FONT}` : font;
+    const bold = part.startsWith('**');
+    const label = isKey ? part.slice(1, -1) : bold ? part.slice(2, -2) : part;
+    const partFont = bold ? `bold ${font}` : font;
+    ctx.font = isKey ? `${keyFont}px ${TEXT_FONT}` : partFont;
     const width = isKey ? Math.max(keyH * 1.1, ctx.measureText(label).width + 0.9 * fontPx) : ctx.measureText(label).width;
-    return { isKey, label, width };
+    return { isKey, label, width, font: partFont };
   }));
   const lineWidth = (line) => line.reduce((sum, part) => sum + part.width, 0);
   canvas.width = Math.ceil(Math.max(...lines.map(lineWidth)) + 2 * pad);
@@ -319,7 +321,7 @@ async function makeRichText(text, pos, height = 0.06, colour = [1, 1, 1]) {
         drawKeycap(ctx, x, middle - keyH / 2, part.width, keyH, part.label, keyFont);
       } else {
         ctx.save();
-        ctx.font = font;
+        ctx.font = part.font;
         ctx.fillStyle = css(colour);
         ctx.textAlign = 'left';
         ctx.textBaseline = 'middle';
@@ -1330,8 +1332,8 @@ async function playTrial(zone, row, positionRow = row, guide = null) {
     const previous = clickable.findIndex((c) => c.name === zone.option);
     return previous >= 0 && Math.random() < 0.7 ? previous : Math.floor(Math.random() * clickable.length);
   };
-  const { index, rt } = await waitForClick(clickable.map((c) => c.icon), autoChoice,
-    clickable.map((c) => [creatureKey(c.pos)]));
+  const { index, rt } = await waitWithReminder('Press [←], [↑] or [→] to catch a creature.', [0, 0.12],
+    clickable.map((c) => c.icon), () => {}, autoChoice, clickable.map((c) => [creatureKey(c.pos)]));
   const chosen = clickable[index];
   state.trialsDone++;
 
@@ -1410,6 +1412,24 @@ async function waitForClickAnimated(targets, onFrame, autoChoice, keys) {
   return result;
 }
 
+// Practice: after REMINDER_DELAY seconds without an answer, the keys of the screen are shown again (the participant
+// may have forgotten them). Not in the main task, where it would change the response times.
+const REMINDER_DELAY = 5;
+
+/** waitForClickAnimated with, in the practice only, the reminder `text` (yellow, at `pos`) after REMINDER_DELAY. */
+async function waitWithReminder(text, pos, targets, onFrame, autoChoice, keys) {
+  const reminder = state.phase === 'practice' ? await makeRichText(text, pos, 0.065, TIP_RGB) : null;
+  const start = now();
+  let reminded = false;
+  return waitForClickAnimated(targets, () => {
+    onFrame();
+    if (reminder && !reminded && now() - start > REMINDER_DELAY * SPEED) {
+      show(reminder);
+      reminded = true;
+    }
+  }, autoChoice, keys);
+}
+
 /** The creatures and amounts of the last trial (zone.shown); returns { name, pos, value, icon } of each. */
 function drawShownCreatures(zone) {
   const { row, positionRow } = zone.shown;
@@ -1427,7 +1447,8 @@ async function fishAgainButton(zone) {
   if (state.phase === 'tutorial') show(await makeRichText('Press [Space] to fish again.', [0, 0.15], 0.075, TIP_RGB));
   const net = makeNetButton();
   const start = now();
-  await waitForClickAnimated([net.target], () => net.pulse(start), undefined, [[KEY.space]]);
+  await waitWithReminder('Press [Space] to fish again.', [0, 0.15], [net.target], () => net.pulse(start), undefined,
+    [[KEY.space]]);
 }
 
 // ======================================================================================
@@ -1540,7 +1561,8 @@ async function probeScreen(zone, forceLeave = false) {
   // keyboard: Space = keep fishing, right arrow = leave
   const { index, rt } = forceLeave
     ? { ...(await waitForClick([leave.rect], undefined, [[KEY.right]])), index: 1 }
-    : await waitForClick([net.target, leave.rect], () => (Math.random() < 0.15 ? 1 : 0), [[KEY.space], [KEY.right]]);
+    : await waitWithReminder('Press [Space] to keep fishing, or [→] to leave.', [0, 0.2], [net.target, leave.rect],
+      () => {}, () => (Math.random() < 0.15 ? 1 : 0), [[KEY.space], [KEY.right]]);
   const decision = index === 0 ? 'continue' : 'leave';
   logEvent('probe', { ...dayFields(zone), net_creature: zone.option, net: zone.net, goal: zone.goal, decision, rt: round3(rt) });
   clearScreen();
@@ -1605,7 +1627,7 @@ async function endOfBlockScreen(zone, outcome) {
 async function sliderScreen(title, items, autoValue) {
   clearScreen();
   drawBackgroundImage(IMAGES.plainSea);
-  show(makeText(title, [0, 0.82], 0.065));
+  show(title.includes('**') ? await makeRichText(title, [0, 0.8], 0.065) : makeText(title, [0, 0.82], 0.065));
   const sliders = items.map((item) => {
     show(makeText(item.question, [0, item.y + 0.12], 0.055));
     const slider = new visual.Slider({
@@ -1659,7 +1681,7 @@ async function endOfBlockRatings(zone) {
   )), random);
   const feelings = { ...Object.fromEntries(emotions.map((e, i) => [e, round3(r.ratings[i])])), rt: round3(r.rt) };
 
-  r = await sliderScreen('In this fishing spot, the amounts of the creatures...', [
+  r = await sliderScreen('In this fishing spot, **from one catch to the next**,\nthe amounts of the creatures...', [
     { question: 'Direction', labels: ['Decreased', 'Stayed stable', 'Increased'], ticks: [-1, 0, 1], y: 0.3 },
     { question: 'How sure are you?', labels: ['Not sure at all', 'Completely sure'], ticks: [0, 100], y: -0.3 },
   ], random);
