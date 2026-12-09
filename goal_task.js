@@ -44,7 +44,7 @@ const expInfo = { participant: URL_PARAMS.get('participant') || anonymousId() };
 // PsychoJS set-up
 // ======================================================================================
 
-const psychoJS = new PsychoJS({ debug: false });
+const psychoJS = new PsychoJS({ debug: false, saveResults: false });  // the data are saved by quitAndSave
 window.psychoJS = psychoJS;  // for checking in the browser console
 psychoJS.openWindow({
   fullscr: !AUTO,
@@ -531,17 +531,29 @@ function clearBackup() {
   try { localStorage.removeItem(BACKUP_KEY); } catch (e) { /* see saveBackup */ }
 }
 
-/** Ends the task: the data are sent to Google Drive (if CONFIG.dataUploadUrl is set). PsychoJS downloads the data
- * file only if they could not be sent; the browser backup is no longer needed. */
+/** Ends the task: the data are sent to Google Drive (if CONFIG.dataUploadUrl is set) and downloaded on the
+ * participant's computer only if they could not be sent (PsychoJS itself never saves: saveResults false). Called once
+ * (Escape, pause screen, error and end could otherwise overlap). */
+let quitting = false;
 async function quitAndSave(message, isCompleted) {
+  if (quitting) return;
+  quitting = true;
   if (overlay) overlay.remove();
-  if (CONFIG.dataUploadUrl && !AUTO && rows.length > 0) {
-    showOverlay('Saving your data, please wait...', []);
-    const sent = await uploadData();
-    overlay.remove();
-    overlay = null;
-    if (sent) psychoJS._saveResults = false;  // sent: no download on the participant's computer
-    else message += '\n\nThe data could not be sent online: please send the downloaded file to the experimenter.';
+  overlay = null;
+  if (!AUTO && rows.length > 0) {
+    let sent = false;
+    if (CONFIG.dataUploadUrl) {
+      showOverlay('Saving your data, please wait...', []);
+      sent = await uploadData();
+      overlay.remove();
+      overlay = null;
+    }
+    if (!sent) {
+      downloadCsv(rows, psychoJS.experiment.dataFileName, expInfo.date);
+      if (CONFIG.dataUploadUrl) {
+        message += '\n\nThe data could not be sent online: please send the downloaded file to the experimenter.';
+      }
+    }
   }
   clearBackup();
   return psychoJS.quit({ message, isCompleted });
@@ -550,8 +562,7 @@ async function quitAndSave(message, isCompleted) {
 /** Sends the data file to the Google Apps Script web app CONFIG.dataUploadUrl (tools/save_to_drive.gs), which saves
  * it in a Google Drive folder. text/plain avoids the CORS preflight that Apps Script does not answer. */
 async function uploadData(rowsToSend = rows, file = psychoJS.experiment.dataFileName, date = expInfo.date) {
-  const extra = { date, expName };
-  const text = csvText(rowsToSend.map((row) => ({ ...row, ...extra })), [...COLUMNS, 'date', 'expName']);
+  const text = sessionCsv(rowsToSend, date);
   try {
     const response = await fetch(CONFIG.dataUploadUrl, {
       method: 'POST',
@@ -568,15 +579,18 @@ async function uploadData(rowsToSend = rows, file = psychoJS.experiment.dataFile
   }
 }
 
-function csvText(rowsToSave, columns = COLUMNS) {
+/** Data file: the COLUMNS of every row, then the session date and the task name. */
+function sessionCsv(rowsToSave, date) {
+  const columns = [...COLUMNS, 'date', 'expName'];
   const cell = (value) => (/[",\n]/.test(String(value)) ? `"${String(value).replace(/"/g, '""')}"` : String(value));
-  return [columns.join(','), ...rowsToSave.map((row) => columns.map((key) => cell(row[key] ?? '')).join(','))].join('\n');
+  const line = (row) => columns.map((key) => cell({ ...row, date, expName }[key] ?? '')).join(',');
+  return [columns.join(','), ...rowsToSave.map(line)].join('\n');
 }
 
 /** Downloads rows (objects with the COLUMNS keys) as a CSV file. */
-function downloadCsv(rowsToSave, fileName) {
+function downloadCsv(rowsToSave, fileName, date) {
   const link = document.createElement('a');
-  link.href = URL.createObjectURL(new Blob([csvText(rowsToSave)], { type: 'text/csv' }));
+  link.href = URL.createObjectURL(new Blob([sessionCsv(rowsToSave, date)], { type: 'text/csv' }));
   link.download = `${fileName.replace(/^data\//, '')}.csv`;
   document.body.appendChild(link);
   link.click();
@@ -671,7 +685,7 @@ async function offerUnfinishedSession() {
   if (!backup?.rows?.length) return;
   const who = backup.participant ? ` (participant ${backup.participant}, ${backup.date})` : '';
   showOverlay(`A previous session${who} was stopped before the end.\nIts data were kept in this browser.`, [
-    ['Download its data', () => { downloadCsv(backup.rows, backup.file || 'unfinished_session'); clearBackup(); overlay.remove(); overlay = null; }],
+    ['Download its data', () => { downloadCsv(backup.rows, backup.file || 'unfinished_session', backup.date); clearBackup(); overlay.remove(); overlay = null; }],
     ['Discard them', () => { clearBackup(); overlay.remove(); overlay = null; }],
   ]);
 }
