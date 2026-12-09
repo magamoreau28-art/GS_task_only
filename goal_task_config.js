@@ -12,7 +12,7 @@ export const CONFIG = {
   dataUploadUrl: 'https://script.google.com/macros/s/AKfycbwrTTp8Ld0NEct50JARKQ-07-BYoGK3Bh1HFpedm3Ly5-D6P0wKgz8Le_QIhxudmG2KZQ/exec',
 
   // Session
-  totalTrials: 400,          // trip time: the game stops after this number of trials, even mid-day
+  totalTrials: 400,          // expedition time: the game stops after this number of trials, even mid-day
 
   // Tutorial: slides (tools/slides/make_instruction_pptx.py) and guided screens at the open sea, with fixed amounts
   // (tutorialValues, changing by up to tutorialWiggle) at fixed positions ([x, y] as in the schedule files).
@@ -24,7 +24,7 @@ export const CONFIG = {
   // to follow; at each new day they get new places, drawn at random among these slots (left, top, right) and never
   // the same arrangement as the day before. The positions of the schedule files are not used.
   creatureSlots: [[-0.7, -0.2], [0, 0.45], [0.7, -0.2]],
-  // Practice: one day at each spot (amounts increasing, decreasing, stable); coins and trip time not counted.
+  // Practice: one day at each spot (amounts increasing, decreasing, stable); coins and expedition time not counted.
   // practiceSpots: names of CONFIG.environments.
   practiceDays: ['practice/practice_day1.csv', 'practice/practice_day2.csv', 'practice/practice_day3.csv'],
   practiceSpots: ['Countryside', 'Fishing port', 'Cliffs'],

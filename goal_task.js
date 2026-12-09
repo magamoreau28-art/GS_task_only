@@ -2,9 +2,9 @@
  * Goal-setting fishing task (PsychoJS). Parameters: goal_task_config.js. Schedule: schedules_fmri/ (Simulation/schedule.py).
  *
  *   Session  : welcome -> step-by-step tutorial (slides and guided screens) -> practice (3 spots, one day each)
- *              -> comprehension quiz -> "Your fishing trip begins!" -> main task -> end
+ *              -> comprehension quiz -> "Your fishing expedition begins!" -> main task -> end
  *   Main task: 9 fishing spots (megablocks, one background each); a spot ends after the day during which the session
- *              reaches its `ends_at_trial` (megablocks.csv). When the trip time (session trials) is over, the game stops
+ *              reaches its `ends_at_trial` (megablocks.csv). When the expedition time (session trials) is over, the game stops
  *              and the net is lost.
  *   Day      : (block) trial 1 -> goal setting (seeing trial 2) -> trials, with a "keep fishing or leave?" probe after trial 3, 5,
  *              7... -> end of the day (goal reached / left / 20-catch limit) -> end-of-day ratings.
@@ -196,7 +196,7 @@ function makeBar(left, y, length, height, fill, opacity = 1) {
   });
 }
 
-/** Dark transparent panel (coins and trip time). */
+/** Dark transparent panel (coins and expedition time). */
 function makePanel(pos, width, height, opacity) {
   return new visual.Rect({
     win: psychoJS.window, units: 'norm', pos, width, height,
@@ -769,7 +769,7 @@ async function imagesDownloaded() {
 
 const state = {
   phase: 'main',   // 'tutorial', 'practice' or 'main'
-  trialsDone: 0,   // trials played in the session (trip time)
+  trialsDone: 0,   // trials played in the session (expedition time)
   coins: 0,
   blockCount: 0,   // days started in the session
 };
@@ -823,7 +823,7 @@ async function slideScreen(key) {
 }
 
 // ======================================================================================
-// TUTORIAL: slides alternate with guided screens (yellow instruction, only that action possible). Its trip time and
+// TUTORIAL: slides alternate with guided screens (yellow instruction, only that action possible). Its expedition time and
 // coins are restored afterwards; data rows have phase = 'tutorial'.
 // ======================================================================================
 
@@ -895,7 +895,7 @@ async function sceneMessage(zone, text) {
 
 /**
  * Practice: one day at each CONFIG.practiceSpots with CONFIG.practiceDays, like the main task without the ratings.
- * Its trip time and coins are restored afterwards; data rows have phase = 'practice'.
+ * Its expedition time and coins are restored afterwards; data rows have phase = 'practice'.
  */
 async function runPractice(days) {
   const saved = { ...state };
@@ -906,7 +906,7 @@ async function runPractice(days) {
     await runBlock(spot, { block_in_megablock: k + 1, block_file: CONFIG.practiceDays[k], trials });
   }
   Object.assign(state, saved);
-  await messageScreen('End of the practice.\n\nThe coins of the practice do not count:\nyour real fishing trip starts with 0 coins.');
+  await messageScreen('End of the practice.\n\nThe coins of the practice do not count:\nyour real fishing expedition starts with 0 coins.');
 }
 
 // ======================================================================================
@@ -915,7 +915,7 @@ async function runPractice(days) {
 // ======================================================================================
 
 async function runQuiz() {
-  await messageScreen('Before starting your fishing trip,\nplease answer a few questions about the game.', 'Start');
+  await messageScreen('Before starting your fishing expedition,\nplease answer a few questions about the game.', 'Start');
   for (let attempt = 1; attempt <= CONFIG.quizMaxAttempts; attempt++) {
     let allCorrect = true;
     for (const question of CONFIG.quiz) allCorrect = (await quizQuestion(question, attempt)) && allCorrect;
@@ -1075,7 +1075,7 @@ function newDayLayout() {
  * One day of fishing. The creatures stay at the same places during the day (zone.layout, new places each day; the
  * tutorial keeps its fixed positions). Tutorial options: guide(zone): instruction of the next catch; goalTip: instruction for the
  * goal; noProbe: no "keep fishing or leave?"; forceLeave: the question after catch 2, only "Leave"; untilGoal: the
- * day ends only when the goal is reached (no catch or trip time limit).
+ * day ends only when the goal is reached (no catch or expedition time limit).
  */
 async function runBlock(megablock, block,
   { guide = () => null, goalTip = false, noProbe = false, forceLeave = false, untilGoal = false } = {}) {
@@ -1118,12 +1118,12 @@ function isProbeTrial(zone) {
 }
 
 // ======================================================================================
-// SCENE: background, coins and trip time ring (top right), net gauge (bottom)
+// SCENE: background, coins and expedition time ring (top right), net gauge (bottom)
 // ======================================================================================
 
 const VALUE_COLOUR = [-0.04, 0.9, 0.08];  // green value bars
 const RING_COLOUR = [1, 0.49, -0.8];  // amber
-// Trip time ring: fills clockwise with the trials played. Drawn on canvases before the task (PsychoJS shapes are not
+// Expedition time ring: fills clockwise with the trials played. Drawn on canvases before the task (PsychoJS shapes are not
 // antialiased): ringImages[k] is the ring after k catches. Sizes in norm y units.
 const RING = { pos: [0.7, 0.36], radius: 0.085, thickness: 0.03, margin: 0.02 };
 const RING_IMAGE_PX = 256;
@@ -1149,7 +1149,7 @@ async function prepareRingImages() {
   for (let k = 0; k <= CONFIG.totalTrials; k++) {
     ringImages[k] = await canvasImage((ctx, c, scale, r, width) => {
       ctx.lineWidth = width;
-      ctx.strokeStyle = 'rgba(0, 0, 0, 0.4)';   // whole trip
+      ctx.strokeStyle = 'rgba(0, 0, 0, 0.4)';   // whole expedition
       ctx.beginPath(); ctx.arc(c, c, r, 0, 2 * Math.PI); ctx.stroke();
       if (k > 0) {                              // part already gone
         ctx.strokeStyle = amber;
@@ -1159,7 +1159,7 @@ async function prepareRingImages() {
   }
 }
 
-/** Image stimulus of the trip time ring. */
+/** Image stimulus of the expedition time ring. */
 function makeRingImage(image) {
   const [w, h] = psychoJS.window.size;
   const side = 2 * (RING.radius + RING.margin);
@@ -1173,7 +1173,7 @@ const NET_ICON = { x: -0.925, size: [0.12, 0.14] };
 const netToLength = (net) => Math.min(net, CONFIG.netGaugeMax) / CONFIG.netGaugeMax * CONFIG.netGaugeLength;
 const lengthToNet = (length) => length / CONFIG.netGaugeLength * CONFIG.netGaugeMax;
 
-/** Background of the fishing spot, with the coins and trip time panel unless withPanel = false. */
+/** Background of the fishing spot, with the coins and expedition time panel unless withPanel = false. */
 function drawBackground(withPanel = true) {
   drawBackgroundImage(backgroundFile(currentEnvironment));
   if (!withPanel) return;
@@ -1507,7 +1507,7 @@ async function endOfBlockScreen(zone, outcome) {
     goal_reached: ['Goal reached!', [-0.2, 0.85, -0.2]],
     abandoned: ['You left', [1, 0.45, 0.3]],
     block_limit: ['End of the day', [1, 0.6, -0.2]],
-    no_trials_remaining: ['Your trip is over', [1, 0.45, 0.3]],
+    no_trials_remaining: ['Your expedition is over', [1, 0.45, 0.3]],
   };
   const [title, colour] = titles[outcome];
 
@@ -1613,7 +1613,7 @@ async function endOfBlockRatings(zone) {
 async function endScreen(outcome) {
   logEvent('session_end', { phase: 'main', outcome, trial_in_session: state.trialsDone, coins: state.coins });
   if (AUTO) printAutoSummary();
-  await messageScreen(`Thank you for playing!\n\nDuring your fishing trip, you earned ${state.coins} coins.\n\n`
+  await messageScreen(`Thank you for playing!\n\nDuring your fishing expedition, you earned ${state.coins} coins.\n\n`
     + 'You will receive a bonus payment based on the coins you earned.', 'Finish');
   sessionStatus = 'finished';
   await quitAndSave('Your data have been saved.', true);
