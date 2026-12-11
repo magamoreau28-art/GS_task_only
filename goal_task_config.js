@@ -2,9 +2,12 @@
 
 export const CONFIG = {
   // Schedule exported by Simulation/schedule.py: the same for every participant (only the backgrounds change).
+  // schedules_fmri_p20_seed311_decisions: seed 311 with more moments where switching or leaving is worth it (days 2-8
+  // of each spot redrawn with the same rules: drops of the creature in the net, 3 switch days and 2 collapse days per
+  // spot; tools/add_designed_events.py, list in its designed_events.csv).
   // schedules_fmri_p20_seed311: jumps on 20 % of trials, 45-78 points (Simulation/make_schedule_candidates.py).
   // Previous schedule (jumps 15 %, 20-39 points): 'schedules_fmri' (kept unchanged; put it back here to use it).
-  scheduleDir: 'schedules_fmri_p20_seed311',
+  scheduleDir: 'schedules_fmri_p20_seed311_decisions',
 
   // Online data saving: URL of the Google Apps Script web app (tools/save_to_drive.gs), which saves each data file in a
   // Google Drive folder. At the end (or when the task is stopped), the data file is sent there; it is downloaded

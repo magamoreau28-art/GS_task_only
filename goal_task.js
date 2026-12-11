@@ -13,7 +13,7 @@
  * Participant id: an anonymous code drawn at random at each opening (e.g. P-7K3QX9MD), shown on the end screen.
  * URL options (testing):  ?participant=XYZ  uses XYZ as the id instead;  ?auto=1  plays automatically;
  *   ?fast=1  shortens all durations;  ?speed=2  twice as fast;  ?megablock=N  skips the instructions, the practice
- *   and the quiz and starts at spot N;  ?practice=1  starts at the practice;  ?quiz=1  starts at the quiz;
+ *   and the quiz and starts at spot N (with &day=D: at its day D);  ?practice=1  starts at the practice;  ?quiz=1  starts at the quiz;
  *   ?envorder=3,1,2,...  imposes the order of the backgrounds.
  *
  * Each screen is an async function awaited by runSession, in the order of the task.
@@ -722,7 +722,7 @@ function addJumps(trials, trend) {
 async function fetchText(path, attempts = 4) {
   for (let attempt = 1; ; attempt++) {
     try {
-      const response = await fetch(path);
+      const response = await fetch(path, { cache: 'no-cache' });   // always the current version of the schedule files
       if (!response.ok) throw new Error(`cannot load ${path} (${response.status})`);
       return await response.text();
     } catch (error) {
@@ -1038,15 +1038,16 @@ async function quizQuestion(question, attempt) {
 }
 
 async function runMainTask(schedule) {
-  // testing: ?megablock=N starts at megablock N
+  // testing: ?megablock=N starts at megablock N; ?day=D starts that megablock at its day D
   const first = Math.max(1, Number(URL_PARAMS.get('megablock')) || 1) - 1;
+  const firstDay = Math.max(1, Number(URL_PARAMS.get('day')) || 1) - 1;
   if (first > 0) state.trialsDone = schedule[first - 1].ends_at_trial;
   for (let m = first; m < schedule.length; m++) {
     const megablock = schedule[m];
     const isLast = m === schedule.length - 1;
     await newEnvironmentScreen(megablock);
 
-    for (let b = 0; ; b++) {
+    for (let b = m === first ? firstDay : 0; ; b++) {
       const block = megablock.blocks[b];
       if (!block) throw new Error(`megablock ${megablock.megablock} has no block ${b + 1} left in the schedule`);
       const outcome = await runBlock(megablock, block);
@@ -1565,7 +1566,8 @@ async function probeScreen(zone, forceLeave = false) {
       () => {}, () => (Math.random() < 0.15 ? 1 : 0), [[KEY.space], [KEY.right]]);
   const decision = index === 0 ? 'continue' : 'leave';
   logEvent('probe', { ...dayFields(zone), net_creature: zone.option, net: zone.net, goal: zone.goal, decision, rt: round3(rt) });
-  clearScreen();
+  // the screen is not cleared here: the next screen (next catch or end of the day) clears it just before drawing, in
+  // the same frame. Clearing here left a frame with an empty screen now and then (a brief flash).
   return decision;
 }
 
