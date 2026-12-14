@@ -841,12 +841,14 @@ const remainingTrials = () => CONFIG.totalTrials - state.trialsDone;
 async function runSession() {
   mouse = new core.Mouse({ win: psychoJS.window });
   show(makeText('Loading...', [0, 0]));
+  // images first, then the schedule files: loaded together, the many requests overflowed the small local web server
+  // (run_local.bat), which then refused some image downloads
+  await imagesDownloaded();
   const schedule = await loadSchedule();
   const practiceDays = await Promise.all(CONFIG.practiceDays.map((file) => loadCsv(`${CONFIG.scheduleDir}/${file}`)));
   practiceDays.forEach((trials) => addJumps(trials, trials[0].trend ?? 0));
   assignBackgrounds(schedule);
   await prepareRingImages();
-  await imagesDownloaded();
   clearScreen();
 
   await welcomeScreen();
