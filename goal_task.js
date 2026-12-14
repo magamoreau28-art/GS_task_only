@@ -10,7 +10,7 @@
  *              7... -> end of the day (goal reached / left / 20-catch limit) -> end-of-day ratings.
  *   Trial    : choice screen -> catch (the net is emptied first if the creature changed) -> fish again.
  *
- * Participant id: an anonymous code drawn at random at each opening (e.g. P-7K3QX9MD), shown on the end screen.
+ * Participant id: an anonymous code drawn at random at each opening (e.g. P-7K3QX9MD), saved in the data file.
  * URL options (testing):  ?participant=XYZ  uses XYZ as the id instead;  ?auto=1  plays automatically;
  *   ?fast=1  shortens all durations;  ?speed=2  twice as fast;  ?megablock=N  skips the instructions, the practice
  *   and the quiz and starts at spot N (with &day=D: at its day D);  ?practice=1  starts at the practice;  ?quiz=1  starts at the quiz;
@@ -1699,8 +1699,7 @@ async function endScreen(outcome) {
   logEvent('session_end', { phase: 'main', outcome, trial_in_session: state.trialsDone, coins: state.coins });
   if (AUTO) printAutoSummary();
   await messageScreen(`Thank you for playing!\n\nDuring your fishing expedition, you earned ${state.coins} coins.\n\n`
-    + 'You will receive a bonus payment based on the coins you earned.\n\n'
-    + `Your participant code: ${expInfo.participant}`, 'Finish');
+    + 'You will receive a bonus payment based on the coins you earned.', 'Finish');
   sessionStatus = 'finished';
   await quitAndSave('Your data have been saved.', true);
 }
