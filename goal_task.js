@@ -117,7 +117,7 @@ const backgroundFile = (environment) => `${CONFIG.environmentFolder}/${environme
 // Instruction slides (images/instructions/<key>.jpg, from instructions.pptx).
 const SLIDES = ['trip', 'creatures', 'bars', 'net', 'one_type', 'slight_1', 'slight_2', 'larger_1', 'larger_2',
   'switch_best', 'goal_1', 'goal_2', 'goal_3', 'goal_time', 'trip_time', 'sell', 'leave', 'day_limit', 'spot', 'feelings',
-  'trend_rating', 'recap', 'practice', 'start'];
+  'trend_rating', 'goal_rating', 'recap', 'practice', 'start'];
 const slidePath = (key) => `images/instructions/${key}.jpg`;
 const PRACTICE_SPOTS = CONFIG.practiceSpots.map((name) => {
   const spot = CONFIG.environments.find((environment) => environment.name === name);
@@ -344,12 +344,12 @@ async function makeRichText(text, pos, height = 0.06, colour = [1, 1, 1]) {
  * key goes down when pressed. The key stays on screen (moved left if it would pass x = 0.97).
  */
 const spaceHintShown = new Set();
-async function makeKeyButton(label, pos, height = 0.06) {
+async function makeKeyButton(label, pos, height = 0.06, spaceHint = true) {
   const [w, h] = psychoJS.window.size;
   const dpr = window.devicePixelRatio || 1;
   const fontPx = height * h / 2 * dpr;
   let text = label;
-  if (state.phase === 'tutorial' && !spaceHintShown.has(label)) {
+  if (spaceHint && state.phase === 'tutorial' && !spaceHintShown.has(label)) {
     spaceHintShown.add(label);
     text = `${label} → Space`;
   }
@@ -360,7 +360,7 @@ async function makeKeyButton(label, pos, height = 0.06) {
   canvas.height = Math.ceil(1.75 * fontPx);
   drawKeycap(ctx, 0, 0, canvas.width, canvas.height, text, fontPx);
   const halfWidth = canvas.width / (w * dpr);
-  const at = [Math.min(pos[0], 0.97 - halfWidth), pos[1]];
+  const at = [Math.max(-0.97 + halfWidth, Math.min(pos[0], 0.97 - halfWidth)), pos[1]];
   const key = await canvasStim(canvas, at, dpr);
   const rect = new visual.Rect({
     win: psychoJS.window, units: 'norm', pos: at, width: key.size[0], height: key.size[1], fillColor: WHITE,
@@ -390,7 +390,8 @@ function makeIconButton(icon, pos, side = 0.2) {
 function showButton(button) { show(button.rect, ...button.parts); }
 
 // ---- keyboard (the mouse works too; the goal and the rating sliders are mouse only). Space: continue / confirm /
-// fish again / keep fishing; arrows: creatures (left, up, right), leave (right); A, B, C: quiz answers.
+// fish again; arrows: creatures (left, up, right), keep fishing (left) / leave (right), slides (next / back); A, B, C:
+// quiz answers.
 const KEY = { space: 'space', left: 'ArrowLeft', up: 'ArrowUp', right: 'ArrowRight' };
 const keyQueue = [];
 window.addEventListener('keydown', (event) => {
@@ -398,7 +399,7 @@ window.addEventListener('keydown', (event) => {
   if (typeof event.key !== 'string' || event.key === '') return;
   const key = event.key === ' ' ? KEY.space : event.key.length === 1 ? event.key.toLowerCase() : event.key;
   if (key === KEY.space || key.startsWith('Arrow')) event.preventDefault();   // no page scrolling
-  if (event.repeat && !key.startsWith('Arrow')) return;   // holding Space does not skip screens
+  if (event.repeat) return;   // holding a key does not skip screens or answer the next question
   if (paused) return;   // keys pressed on the pause screen do not reach the task
   keyQueue.push(key);
 });
@@ -500,7 +501,7 @@ const COLUMNS = ['participant', 'event', 'phase', 'spot', 'trend', 'background',
   ...CONFIG.options.flatMap((name) => [`${name}_val`, `${name}_jump`, `${name}_pos`]),
   'net_creature', 'choice', 'switched', 'gained', 'net', 'goal', 'decision', 'outcome', 'coins_gained', 'coins',
   'rt', 'rt_first_click', 'excited', 'frustrated', 'satisfied', 'anxious', 'trend_direction', 'trend_certainty',
-  'rt_trend', 'question', 'answer', 'correct', 'attempt', 'time'];
+  'rt_trend', 'goal_difficulty', 'rt_goal_difficulty', 'question', 'answer', 'correct', 'attempt', 'time'];
 
 function logEvent(event, fields) {
   if (state.phase === 'tutorial') return;
@@ -856,7 +857,7 @@ async function runSession() {
     const skipTo = URL_PARAMS.has('quiz') ? 'quiz' : URL_PARAMS.has('practice') ? 'practice' : null;
     if (!skipTo) await runTutorial();
     if (skipTo !== 'quiz') {
-      for (const key of ['recap', 'practice']) await slideScreen(key);
+      await slidesScreen(['recap', 'practice']);
       await runPractice(practiceDays);
     }
     await runQuiz();
@@ -878,14 +879,29 @@ async function welcomeScreen() {
 }
 
 /** Instruction slide with a Next button. */
-async function slideScreen(key) {
-  clearScreen();
-  show(makeImage(slidePath(key), [0, 0], [2, 2]));
-  const next = await makeNextButton();
-  showButton(next);
-  await waitForClick([next.rect], undefined, [[KEY.space]]);
+/** Instruction slides in a row: → to go on, ← to go back to the previous slide of the row. */
+async function slidesScreen(keys) {
+  let k = 0;
+  while (k < keys.length) {
+    clearScreen();
+    show(makeImage(slidePath(keys[k]), [0, 0], [2, 2]));
+    const next = await makeKeyButton('Next  →', [0.88, -0.675], 0.06, false);
+    showButton(next);
+    const targets = [next.rect];
+    const keyLists = [[KEY.right]];
+    if (k > 0) {
+      const back = await makeKeyButton('←  Back', [-0.88, -0.675], 0.06, false);
+      showButton(back);
+      targets.push(back.rect);
+      keyLists.push([KEY.left]);
+    }
+    const { index } = await waitForClick(targets, undefined, keyLists);
+    k += index === 0 ? 1 : -1;
+  }
   clearScreen();
 }
+
+const slideScreen = (key) => slidesScreen([key]);
 
 // ======================================================================================
 // TUTORIAL: slides alternate with guided screens (yellow instruction, only that action possible). Its expedition time and
@@ -916,21 +932,18 @@ async function runTutorial() {
   const block = (name) => ({ block_in_megablock: ++day, block_file: `tutorial_${name}`, trials });
   const firstCatch = (zone) => (zone.trial === 0 ? { text: CATCH_TIP } : null);
 
-  await slideScreen('trip');
   // 1. catching: catch, catch the same creature again, then switch
-  for (const key of ['creatures', 'bars', 'net', 'one_type', 'slight_1', 'slight_2', 'larger_1', 'larger_2', 'switch_best']) {
-    await slideScreen(key);
-  }
+  await slidesScreen(['trip', 'creatures', 'bars', 'net', 'one_type', 'slight_1', 'slight_2', 'larger_1', 'larger_2',
+    'switch_best']);
   await runCatchTutorial(spot, block('catch'));
   // 2. a day with a goal, until it is reached (no "keep fishing or leave?" question)
-  for (const key of ['goal_1', 'goal_2', 'goal_3', 'goal_time', 'trip_time', 'sell']) await slideScreen(key);
+  await slidesScreen(['goal_1', 'goal_2', 'goal_3', 'goal_time', 'trip_time', 'sell']);
   await runBlock(spot, block('goal'), { guide: firstCatch, goalTip: true, noProbe: true, untilGoal: true });
   // 3. leaving: the question after the second catch, only "Leave" possible
   await slideScreen('leave');
   await runBlock(spot, block('leave'), { guide: firstCatch, goalTip: true, forceLeave: true });
-  await slideScreen('day_limit');
-  // 4. spots and end-of-day questions (slides only)
-  for (const key of ['spot', 'feelings', 'trend_rating']) await slideScreen(key);
+  // 4. day limit, spots and end-of-day questions (slides only)
+  await slidesScreen(['day_limit', 'spot', 'feelings', 'trend_rating', 'goal_rating']);
   Object.assign(state, saved);
 }
 
@@ -1552,6 +1565,8 @@ async function goalSettingScreen(zone, nextRow, tip = false) {
 // ======================================================================================
 
 /** "Keep fishing or leave?" forceLeave (tutorial): only "Leave" possible. */
+const PROBE_DELAY = 0.5;   // s before the answer to "keep fishing or leave?" is taken
+
 async function probeScreen(zone, forceLeave = false) {
   drawScene(zone);
   show(makeText('Keep fishing or leave?', [0, 0.35], 0.07));
@@ -1561,11 +1576,14 @@ async function probeScreen(zone, forceLeave = false) {
   net.still();
   const leave = makeIconButton('leave', [0.5, -0.3], 0.8);
   showButton(leave);
-  // keyboard: Space = keep fishing, right arrow = leave
+  // keyboard: left arrow = keep fishing, right arrow = leave (not Space, pressed at every catch: a reflex, not a
+  // decision). Answers are taken PROBE_DELAY s after the question appears (keys pressed before are ignored); rt is
+  // counted from then.
+  await wait(PROBE_DELAY);
   const { index, rt } = forceLeave
     ? { ...(await waitForClick([leave.rect], undefined, [[KEY.right]])), index: 1 }
-    : await waitWithReminder('Press [Space] to keep fishing, or [→] to leave.', [0, 0.2], [net.target, leave.rect],
-      () => {}, () => (Math.random() < 0.15 ? 1 : 0), [[KEY.space], [KEY.right]]);
+    : await waitWithReminder('Press [\u2190] to keep fishing, or [\u2192] to leave.', [0, 0.2], [net.target, leave.rect],
+      () => {}, () => (Math.random() < 0.15 ? 1 : 0), [[KEY.left], [KEY.right]]);
   const decision = index === 0 ? 'continue' : 'leave';
   logEvent('probe', { ...dayFields(zone), net_creature: zone.option, net: zone.net, goal: zone.goal, decision, rt: round3(rt) });
   // the screen is not cleared here: the next screen (next catch or end of the day) clears it just before drawing, in
@@ -1689,8 +1707,14 @@ async function endOfBlockRatings(zone) {
     { question: 'Direction', labels: ['Decreased', 'Stayed stable', 'Increased'], ticks: [-1, 0, 1], y: 0.3 },
     { question: 'How sure are you?', labels: ['Not sure at all', 'Completely sure'], ticks: [0, 100], y: -0.3 },
   ], random);
-  logEvent('ratings', { ...zone.info, ...feelings, trend_direction: round3(r.ratings[0]),
-    trend_certainty: round3(r.ratings[1]), rt_trend: round3(r.rt) });
+  const trend = { trend_direction: round3(r.ratings[0]), trend_certainty: round3(r.ratings[1]), rt_trend: round3(r.rt) };
+
+  // perceived difficulty of the goal of the day: -1 too easy, 0 about right, 1 too ambitious
+  r = await sliderScreen('Looking back, your **goal** for this day was...', [
+    { question: 'Your goal', labels: ['Too easy', 'About right', 'Too ambitious'], ticks: [-1, 0, 1], y: 0.05 },
+  ], random);
+  logEvent('ratings', { ...zone.info, ...feelings, ...trend, goal_difficulty: round3(r.ratings[0]),
+    rt_goal_difficulty: round3(r.rt) });
 }
 
 // ======================================================================================
