@@ -107,6 +107,7 @@ const IMAGES = {
   // tools/make_button_icons.py
   sunrise: 'images/icons/sunrise.png',
   leave: 'images/icons/leave.png',
+  leaveArrow: 'images/icons/leave_arrow.png',   // the orange arrow of leave.png: leave, on the keep fishing / leave screen
   check: 'images/icons/check.png',
   pin: 'images/icons/pin.png',
   sliderMarker: 'images/icons/slider_marker.png',
@@ -390,8 +391,8 @@ function makeIconButton(icon, pos, side = 0.2) {
 function showButton(button) { show(button.rect, ...button.parts); }
 
 // ---- keyboard (the mouse works too; the goal and the rating sliders are mouse only). Space: continue / confirm /
-// fish again; arrows: creatures (left, up, right), keep fishing (left) / leave (right), slides (next / back); A, B, C:
-// quiz answers.
+// fish again / keep fishing; arrows: creatures (left, up, right), leave (right), slides (next / back); A, B, C: quiz
+// answers.
 const KEY = { space: 'space', left: 'ArrowLeft', up: 'ArrowUp', right: 'ArrowRight' };
 const keyQueue = [];
 window.addEventListener('keydown', (event) => {
@@ -1292,15 +1293,16 @@ function drawNetGauge(zone, { net = zone.net, increment = 0, goal = zone.goal } 
   return stims;
 }
 
-/** A creature with its value bar. */
-function drawCreature(name, pos, value) {
+/** A creature with its value bar (opacity < 1: faded, as on the keep fishing / leave screen). */
+function drawCreature(name, pos, value, opacity = 1) {
   const icon = makeImage(IMAGES[name], [pos[0], pos[1] + 0.225 + CONFIG.creatureYOffset], CREATURE_SIZE);
+  icon.opacity = opacity;
   const barLeft = pos[0] - netToLength(CONFIG.valueMax) / 2;  // bar centred under the creature
   const barY = pos[1] + 0.05 + CONFIG.creatureYOffset;
   show(icon,
     // same scale as the net gauge
-    makeBar(barLeft, barY, netToLength(CONFIG.valueMax), 0.06, 'black', 0.2),
-    makeBar(barLeft, barY, netToLength(Math.min(value, CONFIG.valueMax)), 0.06, VALUE_COLOUR));
+    makeBar(barLeft, barY, netToLength(CONFIG.valueMax), 0.06, 'black', 0.2 * opacity),
+    makeBar(barLeft, barY, netToLength(Math.min(value, CONFIG.valueMax)), 0.06, VALUE_COLOUR, opacity));
   return icon;
 }
 
@@ -1432,9 +1434,10 @@ async function waitForClickAnimated(targets, onFrame, autoChoice, keys) {
 // may have forgotten them). Not in the main task, where it would change the response times.
 const REMINDER_DELAY = 5;
 
-/** waitForClickAnimated with, in the practice only, the reminder `text` (yellow, at `pos`) after REMINDER_DELAY. */
-async function waitWithReminder(text, pos, targets, onFrame, autoChoice, keys) {
-  const reminder = state.phase === 'practice' ? await makeRichText(text, pos, 0.065, TIP_RGB) : null;
+/** waitForClickAnimated with the reminder `text` (yellow, at `pos`) after REMINDER_DELAY: in the practice only, or
+ * in every phase if `always`. */
+async function waitWithReminder(text, pos, targets, onFrame, autoChoice, keys, always = false) {
+  const reminder = always || state.phase === 'practice' ? await makeRichText(text, pos, 0.065, TIP_RGB) : null;
   const start = now();
   let reminded = false;
   return waitForClickAnimated(targets, () => {
@@ -1447,11 +1450,11 @@ async function waitWithReminder(text, pos, targets, onFrame, autoChoice, keys) {
 }
 
 /** The creatures and amounts of the last trial (zone.shown); returns { name, pos, value, icon } of each. */
-function drawShownCreatures(zone) {
+function drawShownCreatures(zone, opacity = 1) {
   const { row, positionRow } = zone.shown;
   return CONFIG.options.map((name) => {
     const pos = [positionRow[`${name}_choice_width`], positionRow[`${name}_choice_height`]];
-    return { name, pos, value: row[`${name}_val`], icon: drawCreature(name, pos, row[`${name}_val`]) };
+    return { name, pos, value: row[`${name}_val`], icon: drawCreature(name, pos, row[`${name}_val`], opacity) };
   });
 }
 
@@ -1530,12 +1533,17 @@ async function goalSettingScreen(zone, nextRow, tip = false) {
     goal = snap(CONFIG.goalMin + Math.random() * (CONFIG.goalMax - CONFIG.goalMin));
   } else {
     takeKeys();
+    let wasPressed = mouse.getPressed()[0] === 1;
     confirm: while (true) {
       await nextFrame();
       if (goal === null) pulse();
-      // Space confirms, once a goal is chosen (the goal itself: mouse or touchpad only)
+      // Space or a click on the green check confirms, once a goal is chosen (the goal itself: mouse or touchpad only)
       if (takeKeys().includes(KEY.space) && goal !== null) break confirm;
-      if (mouse.getPressed()[0] === 1) {
+      const pressed = mouse.getPressed()[0] === 1;
+      const newPress = pressed && !wasPressed;   // a new click (not a drag on the gauge going on)
+      wasPressed = pressed;
+      if (newPress && button !== null && button.rect.contains(mouse)) break confirm;
+      if (pressed) {
         const [x, y] = mouse.getPos();
         const onGauge = Math.abs(y - GAUGE.y) < 0.1 && x >= GAUGE.left - 0.05 && x <= GAUGE.left + CONFIG.netGaugeLength + 0.05;
         if (onGauge) {
@@ -1544,7 +1552,7 @@ async function goalSettingScreen(zone, nextRow, tip = false) {
         }
       }
       if (goal !== null && button === null) {
-        // green check, confirmed with Space only (not by a click; the tutorial tip says so)
+        // green check: Space or a click on it confirms
         button = makeIconButton('check', [0, -0.02], 0.18);
         showButton(button);
       }
@@ -1565,25 +1573,39 @@ async function goalSettingScreen(zone, nextRow, tip = false) {
 // ======================================================================================
 
 /** "Keep fishing or leave?" forceLeave (tutorial): only "Leave" possible. */
+const PROBE = {
+  fade: 0.65,                                    // opacity of the creatures of the last catch
+  panel: { pos: [0, 0.12], size: [0.72, 0.2] },  // the question, between the creatures (above the mast)
+  arrow: { pos: [0.3, -0.48], side: 0.3 },       // leave: right of the boat
+  reminderPos: [0, -0.06],                       // keys, below the panel
+};
 const PROBE_DELAY = 0.5;   // s before the answer to "keep fishing or leave?" is taken
 
 async function probeScreen(zone, forceLeave = false) {
+  // the creatures of the last catch stay on screen, faded (the next catch can be compared with them, while the screen
+  // still looks different from a catch); the question in a panel in the free sea between them
   drawScene(zone);
-  show(makeText('Keep fishing or leave?', [0, 0.35], 0.07));
-  if (forceLeave) show(await makeRichText('This time, press [\u2192] to leave and see what happens.', [0, 0.12], 0.065, TIP_RGB));
-  // keep fishing: the net (steady glow, so it does not draw the eye more than leave); leave: the icon
+  drawShownCreatures(zone, PROBE.fade);
+  show(new visual.Rect({
+    win: psychoJS.window, units: 'norm', pos: PROBE.panel.pos, width: PROBE.panel.size[0], height: PROBE.panel.size[1],
+    fillColor: new util.Color('#0a1e37'), lineColor: WHITE, lineWidth: 2, opacity: 0.6,
+  }), makeText('Keep fishing or leave?', PROBE.panel.pos, 0.07));
+  if (forceLeave) show(await makeRichText('This time, press [\u2192] to leave and see what happens.', PROBE.reminderPos, 0.065, TIP_RGB));
+  // keep fishing: the net of the boat (steady glow, so it does not draw the eye more than leave); leave: an orange
+  // arrow to the right of the boat
   const net = makeNetButton();
   net.still();
-  const leave = makeIconButton('leave', [0.5, -0.3], 0.8);
+  const leave = makeIconButton('leaveArrow', PROBE.arrow.pos, PROBE.arrow.side);
   showButton(leave);
-  // keyboard: left arrow = keep fishing, right arrow = leave (not Space, pressed at every catch: a reflex, not a
-  // decision). Answers are taken PROBE_DELAY s after the question appears (keys pressed before are ignored); rt is
-  // counted from then.
+  // keyboard: Space = keep fishing (as fish again), right arrow = leave (not left / right for keep / leave: the
+  // arrows also choose the creatures, and two meanings for the left arrow were confusing). Answers are taken PROBE_DELAY s after
+  // the question appears (keys pressed before are ignored); rt is counted from then. The keys are shown again after
+  // REMINDER_DELAY s without an answer, in every phase.
   await wait(PROBE_DELAY);
   const { index, rt } = forceLeave
     ? { ...(await waitForClick([leave.rect], undefined, [[KEY.right]])), index: 1 }
-    : await waitWithReminder('Press [\u2190] to keep fishing, or [\u2192] to leave.', [0, 0.2], [net.target, leave.rect],
-      () => {}, () => (Math.random() < 0.15 ? 1 : 0), [[KEY.left], [KEY.right]]);
+    : await waitWithReminder('Press [Space] to keep fishing, or [\u2192] to leave.', PROBE.reminderPos, [net.target, leave.rect],
+      () => {}, () => (Math.random() < 0.15 ? 1 : 0), [[KEY.space], [KEY.right]], true);
   const decision = index === 0 ? 'continue' : 'leave';
   logEvent('probe', { ...dayFields(zone), net_creature: zone.option, net: zone.net, goal: zone.goal, decision, rt: round3(rt) });
   // the screen is not cleared here: the next screen (next catch or end of the day) clears it just before drawing, in
@@ -1703,8 +1725,8 @@ async function endOfBlockRatings(zone) {
   )), random);
   const feelings = { ...Object.fromEntries(emotions.map((e, i) => [e, round3(r.ratings[i])])), rt: round3(r.rt) };
 
-  r = await sliderScreen('In this fishing spot, **from one catch to the next**,\nthe amounts of the creatures...', [
-    { question: 'Direction', labels: ['Decreased', 'Stayed stable', 'Increased'], ticks: [-1, 0, 1], y: 0.3 },
+  r = await sliderScreen('Overall, in this fishing spot, **from one catch to the next**,\nthe amounts of the creatures...', [
+    { question: 'Direction', labels: ['Strongly decreased', 'Stayed stable', 'Strongly increased'], ticks: [-1, 0, 1], y: 0.3 },
     { question: 'How sure are you?', labels: ['Not sure at all', 'Completely sure'], ticks: [0, 100], y: -0.3 },
   ], random);
   const trend = { trend_direction: round3(r.ratings[0]), trend_certainty: round3(r.ratings[1]), rt_trend: round3(r.rt) };
