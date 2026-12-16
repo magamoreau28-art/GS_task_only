@@ -115,11 +115,12 @@ const IMAGES = {
   ...CONFIG.optionImages,
 };
 const backgroundFile = (environment) => `${CONFIG.environmentFolder}/${environment.background}`;
-// Instruction slides (images/instructions/<key>.jpg, from instructions.pptx).
+// Instruction slides, in the order they appear (images/instructions/<NN>_<key>.jpg, NN = place in SLIDES, from
+// instructions.pptx; same order as ORDER in tools/slides/make_instruction_pptx.py).
 const SLIDES = ['trip', 'creatures', 'bars', 'net', 'one_type', 'slight_1', 'slight_2', 'larger_1', 'larger_2',
   'switch_best', 'goal_1', 'goal_2', 'goal_3', 'goal_time', 'trip_time', 'sell', 'leave', 'day_limit', 'spot', 'feelings',
   'trend_rating', 'goal_rating', 'recap', 'practice', 'start'];
-const slidePath = (key) => `images/instructions/${key}.jpg`;
+const slidePath = (key) => `images/instructions/${String(SLIDES.indexOf(key) + 1).padStart(2, '0')}_${key}.jpg`;
 const PRACTICE_SPOTS = CONFIG.practiceSpots.map((name) => {
   const spot = CONFIG.environments.find((environment) => environment.name === name);
   if (!spot) throw new Error(`practice spot ${name} is not in CONFIG.environments`);
