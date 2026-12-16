@@ -1726,7 +1726,7 @@ async function endOfBlockRatings(zone) {
   const feelings = { ...Object.fromEntries(emotions.map((e, i) => [e, round3(r.ratings[i])])), rt: round3(r.rt) };
 
   r = await sliderScreen('Overall, in this fishing spot, **from one catch to the next**,\nthe amounts of the creatures...', [
-    { question: 'Direction', labels: ['Strongly decreased', 'Stayed stable', 'Strongly increased'], ticks: [-1, 0, 1], y: 0.3 },
+    { question: 'Direction', labels: ['Strongly decrease', 'Stay stable', 'Strongly increase'], ticks: [-1, 0, 1], y: 0.3 },
     { question: 'How sure are you?', labels: ['Not sure at all', 'Completely sure'], ticks: [0, 100], y: -0.3 },
   ], random);
   const trend = { trend_direction: round3(r.ratings[0]), trend_certainty: round3(r.ratings[1]), rt_trend: round3(r.rt) };
