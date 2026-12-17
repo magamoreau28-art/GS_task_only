@@ -381,7 +381,7 @@ async function makeKeyButton(label, pos, height = 0.06, spaceHint = true) {
 }
 
 // Next of the instructions: slides: just above the right end of the net gauge (free sea on every slide); quiz: bottom
-const makeNextButton = (pos = [0.88, -0.675]) => makeKeyButton('Next', pos);
+const makeNextButton = (pos = [0.88, -0.675]) => makeKeyButton('Next  \u2192', pos, 0.06, false);   // right arrow, as on the slides
 
 /** Icon button (IMAGES[icon]) with an invisible clickable area; the icon grows a little under the mouse. */
 function makeIconButton(icon, pos, side = 0.2) {
@@ -1231,8 +1231,8 @@ async function quizQuestion(question, attempt) {
   let next = null;
   while (true) {
     const targets = next ? [...boxes, next.rect] : boxes;
-    // Space (Next) only once an answer is chosen
-    const keys = next ? [['a'], ['b'], ['c'], [KEY.space]] : [['a'], ['b'], ['c']];
+    // right arrow (Next) only once an answer is chosen
+    const keys = next ? [['a'], ['b'], ['c'], [KEY.right]] : [['a'], ['b'], ['c']];
     const { index } = await waitForClick(targets, () => (chosen === null ? question.correct : boxes.length), keys);
     if (index === boxes.length) break;   // Next
     chosen = index;
