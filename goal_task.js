@@ -1035,7 +1035,7 @@ async function runIntegratedTutorial() {
   const spot = { megablock: 0, environment: 0, trend: 0, environmentConfig: CONFIG.tutorialEnvironment };
   let day = 0;
   const block = (name, trials) => ({ block_in_megablock: ++day, block_file: `tutorial_${name}`, trials });
-  const catchTip = `Catch a creature: ${keyOf('octopus')} ${keyOf('fish')} or ${keyOf('stingray')}`;
+  const catchTip = `Catch a creature, ${keyOf('octopus')} ${keyOf('fish')} or ${keyOf('stingray')}`;
 
   await slideScreen('trip');
 
@@ -1050,7 +1050,7 @@ async function runIntegratedTutorial() {
   const zone = newZone(spot, lesson);
   const trial = (k, guide) => playTrial(zone, rows[k], rows[k], guide);
   await trial(0, { explain: 'There are **three types of creature**.',
-    text: `Press the arrow key pointing to one to **catch** it: ${keyOf('octopus')} ${keyOf('fish')} or ${keyOf('stingray')}` });
+    text: `Press the arrow key pointing to one to **catch** it, ${keyOf('octopus')} ${keyOf('fish')} or ${keyOf('stingray')}` });
   await tutorialNote(zone, 'This is your **net**.\nEach catch is added to it.',
     { pos: [-0.5, -0.52], arrows: [[[-0.6, -0.62], [-0.64, -0.7], [-0.66, -0.79]]] });
   await fishAgainButton(zone, 'The **green bar** shows how much you would catch.\nIt **changes** from one catch to the next.',
@@ -1061,16 +1061,16 @@ async function runIntegratedTutorial() {
     { explain: [0, 0.06], action: [0, -0.08] });
   let name = zone.option;
   await trial(1, { explain: 'From one catch to the next, the amounts usually\n**change a little**, all in the **same direction**.',
-    text: `Catch the ${name} again: ${keyOf(name)}`, allowed: [name], changes: rows[0] });
+    text: `Catch the ${name} again, ${keyOf(name)}`, allowed: [name], changes: rows[0] });
   await fishAgainButton(zone);
   await trial(2, { explain: 'Sometimes, an amount **changes a lot** at once, up or down.',
-    text: `Catch the ${name} again: ${keyOf(name)}`, allowed: [name], changes: rows[1] });
-  await tutorialNote(zone, 'Your net holds only **one type of creature** at a time:\ncatching a **different** one **empties it** first.',
+    text: `Catch the ${name} again, ${keyOf(name)}`, allowed: [name], changes: rows[1] });
+  await tutorialNote(zone, 'Your net holds only **one type of creature** at a time,\ncatching a **different** one **empties it** first.',
     { arrows: [[[-0.3, 0.0], [-0.45, -0.6], [-0.86, -0.77]]] });
   await fishAgainButton(zone);
   await trial(3, { text: 'Now catch a **different** creature.', allowed: CONFIG.options.filter((other) => other !== name) });
-  await tutorialNote(zone, 'Your net was emptied first: it now holds only this catch.\n'
-    + 'Sometimes, switching is still the **best choice**:\nanother creature can fill your net faster.');
+  await tutorialNote(zone, 'Your net was emptied first, so it now holds only this catch.\n'
+    + 'Sometimes, switching is still the **best choice**,\nbecause another creature can fill your net faster.');
 
   // 2. a first day with a goal, until it is reached
   const trials1 = tutorialTrials();
@@ -1087,7 +1087,7 @@ async function runIntegratedTutorial() {
     chosenAction: 'Change it if you like, then press [Space] or click the check.' });
   await tutorialNote(day1, 'A bigger goal earns **more coins**, but takes **more catches**.\nOnce set, your goal **stays the same** for the whole day.');
   await tutorialNote(day1, '**Each catch** fills the **expedition time** ring a little.\n'
-    + 'It counts the time of the **whole game**:\nwhen it is full, the game is over.',
+    + 'It counts the time of the **whole game**,\nand when it is full, the game is over.',
   { arrows: [[[0.55, 0.2], [0.66, 0.19], [0.7, 0.26]]] });   // from the end of the first line, a gentle curve up to the ring
   while (true) {
     await playTrial(day1, row1(day1.trial), row1(day1.trial), { text: catchTip });
@@ -1144,7 +1144,7 @@ async function runSlideTutorial() {
   Object.assign(state, saved);
 }
 
-const CATCH_TIP = 'To catch a creature, press the arrow key pointing to it: [\u2190] [\u2191] or [\u2192]';
+const CATCH_TIP = 'To catch a creature, press the arrow key pointing to it, [\u2190] [\u2191] or [\u2192]';
 
 /** Guided catches without a goal: catch, catch the same creature again, then switch to another one. */
 async function runCatchTutorial(spot, block) {
@@ -1181,7 +1181,7 @@ async function runPractice(days) {
     await runBlock(spot, { block_in_megablock: k + 1, block_file: CONFIG.practiceDays[k], trials });
   }
   Object.assign(state, saved);
-  await messageScreen('End of the practice.\n\nThe coins of the practice do not count:\nyour real fishing expedition starts with 0 coins.');
+  await messageScreen('End of the practice.\n\nThe coins of the practice do not count,\nyour real fishing expedition starts with 0 coins.');
 }
 
 // ======================================================================================
@@ -1942,10 +1942,11 @@ const INTERVAL = { y: 0.05, length: 1.0, startHalfWidth: 0.2, handleGrab: 0.035 
 const ZONE_HEX = '#F5B82E';   // yellow edges and zone, as on the instruction slide
 const GUESS_HEX = '#FF6169';  // colour of the disc (images/icons/slider_marker.png): the best guess and its caption
 
-/** Trend rating: click on the line for the best guess (disc); a zone appears around it, symmetric: dragging either
- * yellow edge widens or narrows it on both sides (narrow: sure, wide: unsure; cut at the ends of the line). Dragging
- * elsewhere on the line moves the guess with its zone. Confirm (click or Space) once a guess is made. Returns { best,
- * half, low, high, rt, rtFirst } (-1..1; half: half-width of the zone, low / high: its edges on the line). */
+/** Trend rating: click on the line for the best guess (disc); a zone appears around it, always symmetric and inside
+ * the line: dragging either yellow edge widens or narrows it on both sides (narrow: sure, wide: unsure). Dragging
+ * elsewhere on the line moves the guess with its zone; near an end of the line the zone shrinks (both sides) so that
+ * it stays inside, and grows back to the chosen width when the guess moves away. Confirm (click or Space) once a guess
+ * is made. Returns { best, half, low, high, rt, rtFirst } (-1..1; half: half-width of the zone shown). */
 async function intervalRatingScreen(title, labels) {
   clearScreen();
   drawBackgroundImage(IMAGES.plainSea);
@@ -1956,7 +1957,7 @@ async function intervalRatingScreen(title, labels) {
     makeBar(-length / 2, y, length, 0.006, 'white', 1),
     ...[-1, 0, 1].map((r) => makeBar(xOf(r) - 0.002, y, 0.004, 0.05, 'white', 1)),
     ...labels.map((label, k) => makeText(label, [xOf(k - 1), y - 0.09], 0.045)),
-    await makeRichText('Click on the line for your **best guess**, then drag the **yellow edges**:\n'
+    await makeRichText('Click on the line for your **best guess**, then drag the **yellow edges**,\n'
       + 'a narrow zone if you are sure, a wide zone if you are not.', [0, -0.42], 0.05));
   const bestLabel = makeText('Your best guess', [0, -2], 0.045, 1.6, new util.Color(GUESS_HEX));
   const zoneLabel = makeText('Where it could also be', [0, -2], 0.045, 1.6, new util.Color(ZONE_HEX));
@@ -1966,7 +1967,8 @@ async function intervalRatingScreen(title, labels) {
   let best = null;
   let half = INTERVAL.startHalfWidth;
   let dynamic = [];
-  const edges = () => [Math.max(-1, best - half), Math.min(1, best + half)];
+  const shown = () => Math.min(half, 1 - Math.abs(best));   // half-width shown: the zone stays inside the line
+  const edges = () => [best - shown(), best + shown()];
   const redraw = () => {   // the zone, its edges and the disc, made again (a changed stimulus would be drawn on top)
     hide(dynamic);
     const [low, high] = edges();
@@ -1987,9 +1989,9 @@ async function intervalRatingScreen(title, labels) {
   if (AUTO) {
     await wait(FAST ? 0 : 1);
     best = -1 + 2 * Math.random();
-    half = 0.05 + 0.5 * Math.random();
+    half = Math.min(0.05 + 0.5 * Math.random(), 1 - Math.abs(best));
     clearScreen();
-    return { best, half, low: Math.max(-1, best - half), high: Math.min(1, best + half), rt: now() - start, rtFirst: 0 };
+    return { best, half, low: best - half, high: best + half, rt: now() - start, rtFirst: 0 };
   }
   let rtFirst = null;
   let drag = null;
@@ -2013,7 +2015,7 @@ async function intervalRatingScreen(title, labels) {
     if (!pressed) drag = null;
     if (pressed && drag) {
       const r = rOf(mx);
-      const before = [best, half].join();
+      const before = [best, shown()].join();
       if (best === null) {
         rtFirst = now() - start;
         best = r;
@@ -2021,14 +2023,14 @@ async function intervalRatingScreen(title, labels) {
       } else if (drag === 'best') {
         best = r;
       } else {
-        half = Math.abs(r - best);   // symmetric: both edges move
+        half = Math.min(Math.abs(r - best), 1 - Math.abs(best));   // symmetric: both edges move, up to the line's ends
       }
-      if ([best, half].join() !== before) redraw();
+      if ([best, shown()].join() !== before) redraw();
     }
     wasPressed = pressed;
   }
   const [low, high] = edges();
-  const result = { best, half, low, high, rt: now() - start, rtFirst };
+  const result = { best, half: shown(), low, high, rt: now() - start, rtFirst };
   clearScreen();
   return result;
 }
@@ -2042,8 +2044,8 @@ async function endOfBlockRatings(zone) {
   )), random);
   const feelings = { ...Object.fromEntries(emotions.map((e, i) => [e, round3(r.ratings[i])])), rt: round3(r.rt) };
 
-  // trend: best guess (trend_direction, -1..1) and the symmetric zone where it could also be: trend_width = 2 x its
-  // half-width (the uncertainty, even where the zone is cut at an end of the line); trend_low..trend_high: the zone shown
+  // trend: best guess (trend_direction, -1..1) and the symmetric zone where it could also be (always inside the line:
+  // narrower near its ends): trend_low..trend_high, trend_width = its width (the uncertainty)
   const t = await intervalRatingScreen('Overall, in this fishing spot, **from one catch to the next**,\nthe amounts of the creatures...',
     ['Strongly decrease', 'Stay stable', 'Strongly increase']);
   const trend = { trend_direction: round3(t.best), trend_low: round3(t.low), trend_high: round3(t.high),
