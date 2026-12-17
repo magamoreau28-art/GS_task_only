@@ -1,7 +1,8 @@
 /*
- * Goal-setting fishing task (PsychoJS). Parameters: goal_task_config.js. Schedule: schedules_fmri/ (Simulation/schedule.py).
+ * Goal-setting fishing task (PsychoJS). Parameters: goal_task_config.js. Schedule: schedule_CURRENT/ (tools/add_designed_events.py).
  *
- *   Session  : welcome -> step-by-step tutorial (slides and guided screens) -> practice (3 spots, one day each)
+ *   Session  : welcome -> tutorial (instructions on the game, one at a time; ?tutorial=slides: the former slides and
+ *              guided screens) -> practice (3 spots, one day each)
  *              -> comprehension quiz -> "Your fishing expedition begins!" -> main task -> end
  *   Main task: 9 fishing spots (megablocks, one background each); a spot ends after the day during which the session
  *              reaches its `ends_at_trial` (megablocks.csv). When the expedition time (session trials) is over, the game stops
@@ -182,6 +183,13 @@ function drawBackgroundImage(file) {
   if (!backgroundStims[key]) backgroundStims[key] = makeImage(file, [0, 0], [2, 2]);
   backgroundStim = backgroundStims[key];
   backgroundStim.setAutoDraw(true);
+  showPhaseLabel();
+}
+
+/** Before the game: 'Tutorial' or 'Practice' in the top left corner of every screen. */
+function showPhaseLabel() {
+  const label = { tutorial: 'Tutorial', practice: 'Practice' }[state.phase];
+  if (label) show(makePanel([-0.86, 0.91], 0.24, 0.1, 0.45), makeText(label, [-0.86, 0.91], 0.055));
 }
 
 // Same typography as the instruction slides: white sans-serif with a soft shadow.
@@ -502,8 +510,8 @@ const COLUMNS = ['participant', 'event', 'phase', 'spot', 'trend', 'background',
   'trial_in_day', 'trial_in_session', 'trials_left_day', 'trials_left_session',
   ...CONFIG.options.flatMap((name) => [`${name}_val`, `${name}_jump`, `${name}_pos`]),
   'net_creature', 'choice', 'switched', 'gained', 'net', 'goal', 'decision', 'outcome', 'coins_gained', 'coins',
-  'rt', 'rt_first_click', 'excited', 'frustrated', 'satisfied', 'anxious', 'trend_direction', 'trend_certainty',
-  'rt_trend', 'goal_difficulty', 'rt_goal_difficulty', 'question', 'answer', 'correct', 'attempt', 'time'];
+  'rt', 'rt_first_click', 'excited', 'frustrated', 'satisfied', 'anxious', 'trend_direction', 'trend_low', 'trend_high',
+  'trend_width', 'rt_trend', 'rt_trend_first', 'goal_difficulty', 'rt_goal_difficulty', 'question', 'answer', 'correct', 'attempt', 'time'];
 
 function logEvent(event, fields) {
   if (state.phase === 'tutorial') return;
@@ -857,9 +865,9 @@ async function runSession() {
   await welcomeScreen();
   if (!URL_PARAMS.has('megablock')) {
     const skipTo = URL_PARAMS.has('quiz') ? 'quiz' : URL_PARAMS.has('practice') ? 'practice' : null;
-    if (!skipTo) await runTutorial();
+    const recapShown = !skipTo && await runTutorial();
     if (skipTo !== 'quiz') {
-      await slidesScreen(['recap', 'practice']);
+      if (!recapShown) await slidesScreen(['recap', 'practice']);
       await runPractice(practiceDays);
     }
     await runQuiz();
@@ -887,6 +895,7 @@ async function slidesScreen(keys) {
   while (k < keys.length) {
     clearScreen();
     show(makeImage(slidePath(keys[k]), [0, 0], [2, 2]));
+    showPhaseLabel();
     const next = await makeKeyButton('Next  →', [0.88, -0.675], 0.06, false);
     showButton(next);
     const targets = [next.rect];
@@ -906,25 +915,211 @@ async function slidesScreen(keys) {
 const slideScreen = (key) => slidesScreen([key]);
 
 // ======================================================================================
-// TUTORIAL: slides alternate with guided screens (yellow instruction, only that action possible). Its expedition time and
+// TUTORIAL: instructions on the game, one at a time (white: explanation; yellow: what to do, only that action possible),
+// or (?tutorial=slides) slides alternating with guided screens. Its expedition time and
 // coins are restored afterwards; data rows have phase = 'tutorial'.
 // ======================================================================================
 
 const TIP_RGB = [1, 0.85, 0.3];   // yellow: only for what to do with the keyboard
 
-/** Tutorial trials: CONFIG.tutorialValues with small changes, fixed positions. */
-function tutorialTrials(n = 20) {
+/** Tutorial trials: `values` (default CONFIG.tutorialValues) with small changes, fixed positions. */
+function tutorialTrials(n = 20, values = CONFIG.tutorialValues) {
   return Array.from({ length: n }, (_, k) => {
     const row = { test_trial_no: k + 1 };
     CONFIG.options.forEach((name, i) => {
-      row[`${name}_val`] = CONFIG.tutorialValues[name] + Math.round(CONFIG.tutorialWiggle * Math.sin(1.7 * k + 2.1 * i));
+      row[`${name}_val`] = values[name] + Math.round(CONFIG.tutorialWiggle * Math.sin(1.7 * k + 2.1 * i));
       [row[`${name}_choice_width`], row[`${name}_choice_height`]] = CONFIG.tutorialPositions[name];
     });
     return row;
   });
 }
 
+/** Tutorial: integrated in the game (default), or ?tutorial=slides: the slides alternating with guided screens. */
 async function runTutorial() {
+  if (URL_PARAMS.get('tutorial') === 'slides') return runSlideTutorial();
+  return runIntegratedTutorial();   // true: the recap slides were shown
+}
+
+// ---- integrated tutorial: the instructions appear on the game itself, one at a time, each followed by the action it
+// explains (or Next when there is nothing to do): catching (no goal), a first day with a goal until it is reached,
+// a second day with poor fishing, left. Then the slides of the day limit, spots and end-of-day questions.
+
+const TUTORIAL_TEXT = { explain: [0, 0.1], action: [0, -0.05] };   // in the middle, between the creatures, above the mast
+const GOAL_TIP_POS = { explain: [0, 0.21], action: [0, 0.12] };   // above the green check (y -0.11 to 0.07)
+const ARROW_SYMBOL = { [KEY.left]: '\u2190', [KEY.up]: '\u2191', [KEY.right]: '\u2192' };
+const LOW_TUTORIAL_VALUES = { octopus: 45, fish: 70, stingray: 35 };   // second day: poor fishing
+
+/** Curved arrow (white, soft shadow, as on the instruction slides) from points[0] to points[2], bending towards
+ * points[1] (quadratic curve, norm units). Drawn on a canvas at screen resolution (smooth, not pixelated); head: size of
+ * the head, as a fraction of the window height. Returns an image stimulus. */
+async function makeArrow(points, colour = '#FFFFFF', head = 0.028) {
+  const [w, h] = psychoJS.window.size;
+  const dpr = window.devicePixelRatio || 1;
+  const marginY = head + 0.03;
+  const marginX = marginY * h / w;
+  const xs = points.map((p) => p[0]);
+  const ys = points.map((p) => p[1]);
+  const [left, right] = [Math.min(...xs) - marginX, Math.max(...xs) + marginX];
+  const [bottom, top] = [Math.min(...ys) - marginY, Math.max(...ys) + marginY];
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round((right - left) / 2 * w * dpr));
+  canvas.height = Math.max(1, Math.round((top - bottom) / 2 * h * dpr));
+  const ctx = canvas.getContext('2d');
+  const toPx = ([x, y]) => [(x - left) / (right - left) * canvas.width, (top - y) / (top - bottom) * canvas.height];
+  const [a, b, c] = points.map(toPx);
+  // head along the end of the curve (its tangent there: from the control point to the end)
+  let [dx, dy] = [c[0] - b[0], c[1] - b[1]];
+  if (Math.hypot(dx, dy) < 1e-6) [dx, dy] = [c[0] - a[0], c[1] - a[1]];
+  const length = Math.hypot(dx, dy) || 1;
+  [dx, dy] = [dx / length, dy / length];
+  const headPx = head * h / 2 * dpr * 2;   // head * window height, in canvas pixels
+  const back = [c[0] - dx * headPx, c[1] - dy * headPx];
+  const side = [-dy * headPx * 0.45, dx * headPx * 0.45];
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.45)';
+  ctx.shadowBlur = 4 * dpr;
+  ctx.shadowOffsetX = 1 * dpr;
+  ctx.shadowOffsetY = 1.5 * dpr;
+  ctx.strokeStyle = colour;
+  ctx.fillStyle = colour;
+  ctx.lineWidth = Math.max(1.5 * dpr, 0.13 * headPx);
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(...a);
+  ctx.quadraticCurveTo(b[0], b[1], back[0], back[1]);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(...c);
+  ctx.lineTo(back[0] + side[0], back[1] + side[1]);
+  ctx.lineTo(back[0] - side[0], back[1] - side[1]);
+  ctx.closePath();
+  ctx.fill();
+  return canvasStim(canvas, [(left + right) / 2, (top + bottom) / 2], dpr);
+}
+
+/** Changes of the amounts since `row` (the last catch), as on the instruction slides: an arrow below each bar, from
+ * the old amount in the direction of the change; a jump (more than 15) to the scale of the bar (it ends at the new
+ * amount), a small change (invisible at that scale) as a short arrow. */
+async function changeArrows(zone, row) {
+  const { row: now, positionRow } = zone.shown;
+  return Promise.all(CONFIG.options.filter((name) => row[`${name}_val`] !== zone.shown.row[`${name}_val`]).map((name) => {
+    const pos = [positionRow[`${name}_choice_width`], positionRow[`${name}_choice_height`]];
+    const left = pos[0] - netToLength(CONFIG.valueMax) / 2;
+    const [before, after] = [row[`${name}_val`], now[`${name}_val`]];
+    const oldX = left + netToLength(Math.min(before, CONFIG.valueMax));
+    const endX = Math.abs(after - before) > 15 ? left + netToLength(Math.min(after, CONFIG.valueMax))
+      : oldX + Math.sign(after - before) * 0.03;
+    const y = pos[1] + 0.05 + CONFIG.creatureYOffset - 0.07;
+    return makeArrow([[oldX, y], [(oldX + endX) / 2, y], [endX, y]], '#FFFFFF', 0.016);
+  }));
+}
+
+/** The game screen (net; creatures of the last catch unless creatures = false) with a white explanation, arrows, and
+ * Next (right arrow or click). */
+async function tutorialNote(zone, text, { arrows = [], pos = TUTORIAL_TEXT.explain, creatures = true } = {}) {
+  drawScene(zone);
+  if (creatures && zone.shown) drawShownCreatures(zone);
+  show(await makeRichText(text, pos, 0.065), ...await Promise.all(arrows.map((points) => makeArrow(points))));
+  const next = await makeKeyButton('Next  \u2192', [0.88, -0.675], 0.06, false);
+  showButton(next);
+  await waitForClick([next.rect], undefined, [[KEY.right]]);
+  clearScreen();
+}
+
+/** Arrow key of a creature on the tutorial screens, as text: '[←]'. */
+const keyOf = (name) => `[${ARROW_SYMBOL[creatureKey(CONFIG.tutorialPositions[name])]}]`;
+
+async function runIntegratedTutorial() {
+  const saved = { ...state };
+  state.phase = 'tutorial';
+  currentEnvironment = CONFIG.tutorialEnvironment;
+  const spot = { megablock: 0, environment: 0, trend: 0, environmentConfig: CONFIG.tutorialEnvironment };
+  let day = 0;
+  const block = (name, trials) => ({ block_in_megablock: ++day, block_file: `tutorial_${name}`, trials });
+  const catchTip = `Catch a creature: ${keyOf('octopus')} ${keyOf('fish')} or ${keyOf('stingray')}`;
+
+  await slideScreen('trip');
+
+  // 1. catching, without a goal: the amounts change a little (all up), then one a lot (octopus -60)
+  const base = tutorialTrials(1)[0];
+  const step = (row, change) => ({ ...row, ...Object.fromEntries(CONFIG.options.map((name) => [`${name}_val`, row[`${name}_val`] + (change[name] ?? 15)])) });
+  const rows = [base];
+  rows.push(step(rows[0], {}));
+  rows.push(step(rows[1], { octopus: -60 }));
+  rows.push(step(rows[2], {}));
+  const lesson = block('catch', rows);
+  const zone = newZone(spot, lesson);
+  const trial = (k, guide) => playTrial(zone, rows[k], rows[k], guide);
+  await trial(0, { explain: 'There are **three types of creature**.',
+    text: `Press the arrow key pointing to one to **catch** it: ${keyOf('octopus')} ${keyOf('fish')} or ${keyOf('stingray')}` });
+  await tutorialNote(zone, 'This is your **net**.\nEach catch is added to it.',
+    { pos: [-0.5, -0.52], arrows: [[[-0.6, -0.62], [-0.64, -0.7], [-0.66, -0.79]]] });
+  await fishAgainButton(zone, 'The **green bar** shows how much you would catch.\nIt **changes** from one catch to the next.',
+    // text a little lower (room for the arrow to the top bar). Curved arrows from the text to the bars: from the two
+    // ends of the first line, leaving sideways then turning down to the side bars (inside of the side creatures); from
+    // above its right part, curving up and left to the end of the top bar
+    [[[-0.48, 0.11], [-0.57, 0.01], [-0.6, -0.28]], [[0.48, 0.11], [0.57, 0.01], [0.6, -0.28]], [[0.25, 0.16], [0.24, 0.26], [0.15, 0.31]]],
+    { explain: [0, 0.06], action: [0, -0.08] });
+  let name = zone.option;
+  await trial(1, { explain: 'From one catch to the next, the amounts usually\n**change a little**, all in the **same direction**.',
+    text: `Catch the ${name} again: ${keyOf(name)}`, allowed: [name], changes: rows[0] });
+  await fishAgainButton(zone);
+  await trial(2, { explain: 'Sometimes, an amount **changes a lot** at once, up or down.',
+    text: `Catch the ${name} again: ${keyOf(name)}`, allowed: [name], changes: rows[1] });
+  await tutorialNote(zone, 'Your net holds only **one type of creature** at a time:\ncatching a **different** one **empties it** first.',
+    { arrows: [[[-0.3, 0.0], [-0.45, -0.6], [-0.86, -0.77]]] });
+  await fishAgainButton(zone);
+  await trial(3, { text: 'Now catch a **different** creature.', allowed: CONFIG.options.filter((other) => other !== name) });
+  await tutorialNote(zone, 'Your net was emptied first: it now holds only this catch.\n'
+    + 'Sometimes, switching is still the **best choice**:\nanother creature can fill your net faster.');
+
+  // 2. a first day with a goal, until it is reached
+  const trials1 = tutorialTrials();
+  const day1 = newZone(spot, block('goal', trials1));
+  const row1 = (k) => trials1[k % trials1.length];
+  await tutorialNote(day1, 'Now you know how to fish. Let\'s play a whole **day**!\n'
+    + 'Every day starts with an **empty net**, and you set a **goal** for it.', { creatures: false });
+  await dayStartScreen(day1);
+  await playTrial(day1, row1(0), row1(0), { text: catchTip });
+  await goalSettingScreen(day1, row1(1), {
+    explain: 'After the first catch of the day, **set your goal**.',
+    action: 'Click or drag in the glowing band with the mouse or touchpad.',
+    chosenExplain: 'You see the **coins you will earn** if you reach this goal.',
+    chosenAction: 'Change it if you like, then press [Space] or click the check.' });
+  await tutorialNote(day1, 'A bigger goal earns **more coins**, but takes **more catches**.\nOnce set, your goal **stays the same** for the whole day.');
+  await tutorialNote(day1, '**Each catch** fills the **expedition time** ring a little.\n'
+    + 'It counts the time of the **whole game**:\nwhen it is full, the game is over.',
+  { arrows: [[[0.55, 0.2], [0.66, 0.19], [0.7, 0.26]]] });   // from the end of the first line, a gentle curve up to the ring
+  while (true) {
+    await playTrial(day1, row1(day1.trial), row1(day1.trial), { text: catchTip });
+    if (day1.net >= day1.goal) break;
+    await fishAgainButton(day1, 'Keep fishing until your net **reaches your goal**.');
+  }
+  await endOfBlockScreen(day1, 'goal_reached');
+  await tutorialNote({ ...day1, net: 0, option: null, goal: null }, 'You earn the **coins shown when you set your goal**.\n'
+    + 'The number of coins you earn determines your **bonus payment**.',
+  { creatures: false, arrows: [[[0.35, 0.3], [0.55, 0.42], [0.64, 0.52]]] });
+
+  // 3. a second day: poor fishing, the goal far away; leaving
+  const trials2 = tutorialTrials(20, LOW_TUTORIAL_VALUES);
+  const day2 = newZone(spot, block('leave', trials2));
+  await dayStartScreen(day2);
+  await playTrial(day2, trials2[0], trials2[0], { text: catchTip });
+  await goalSettingScreen(day2, trials2[1], { action: 'Set your goal, then press [Space] or click the check.' });
+  await playTrial(day2, trials2[1], trials2[1], { text: catchTip });
+  await tutorialNote(day2, 'Today the fishing is **poor**, and your goal is far.\n'
+    + 'During the day, you will sometimes see the question **Keep fishing or leave?**\n'
+    + 'If you **leave**, your **net is lost** and a **new day** begins with an empty net.');
+  await probeScreen(day2, true);
+  await endOfBlockScreen(day2, 'abandoned');
+
+  // 4. day limit, spots, end-of-day questions and the recap (slides only, in one row: Back works from 'recap')
+  await slidesScreen(['day_limit', 'spot', 'feelings', 'trend_rating', 'goal_rating', 'recap', 'practice']);
+  Object.assign(state, saved);
+  return true;   // recap shown
+}
+
+/** Slide tutorial (?tutorial=slides): slides alternate with guided screens. */
+async function runSlideTutorial() {
   const saved = { ...state };
   state.phase = 'tutorial';
   currentEnvironment = CONFIG.tutorialEnvironment;
@@ -1019,15 +1214,18 @@ async function quizQuestion(question, attempt) {
   }), makeImage(question.image, [0.45, 0.45], [1, 1]),
   makeText(question.question, [-0.55, 0.45], 0.08, 0.85),
   await makeRichText('Press [A], [B] or [C] to answer.', [-0.55, 0.03], 0.07, TIP_RGB));
-  const boxes = question.answers.map((answer, k) => {
+  // answer boxes; the chosen one outlined in green. They are made again at each choice (changing the outline of a
+  // box did not always show: the previous answer looked still chosen)
+  const answerStims = (chosenIndex) => question.answers.map((answer, k) => {
     const pos = [0, -0.26 - 0.235 * k];
-    const box = new visual.Rect({
-      win: psychoJS.window, units: 'norm', pos, width: 1.84, height: 0.205,
-      fillColor: new util.Color('black'), lineColor: WHITE, lineWidth: 2, opacity: 0.4,
-    });
-    show(box, makeText(`${'ABC'[k]}. ${answer}`, pos, 0.07, 1.76));
-    return box;
+    return [new visual.Rect({
+      win: psychoJS.window, units: 'norm', pos, width: 1.84, height: 0.205, fillColor: new util.Color('black'),
+      lineColor: k === chosenIndex ? GAIN_COLOUR : WHITE, lineWidth: k === chosenIndex ? 5 : 2, opacity: 0.4,
+    }), makeText(`${'ABC'[k]}. ${answer}`, pos, 0.07, 1.76)];
   });
+  let answers = answerStims(null);
+  answers.forEach((stims) => show(...stims));
+  let boxes = answers.map(([box]) => box);
   const start = now();
   let chosen = null;
   let next = null;
@@ -1038,10 +1236,10 @@ async function quizQuestion(question, attempt) {
     const { index } = await waitForClick(targets, () => (chosen === null ? question.correct : boxes.length), keys);
     if (index === boxes.length) break;   // Next
     chosen = index;
-    boxes.forEach((box, k) => {          // the chosen answer is outlined in green
-      box.lineColor = k === chosen ? GAIN_COLOUR : WHITE;
-      box.lineWidth = k === chosen ? 5 : 2;
-    });
+    hide(answers.flat());
+    answers = answerStims(chosen);
+    answers.forEach((stims) => show(...stims));
+    boxes = answers.map(([box]) => box);
     if (!next) {
       next = await makeNextButton([0.86, -0.89]);
       showButton(next);
@@ -1085,8 +1283,7 @@ async function newEnvironmentScreen(megablock) {
   currentEnvironment = megablock.environmentConfig;
   clearScreen();
   drawBackground();
-  show(makeText('A new fishing spot!', [0, 0.1], 0.12));
-  if (state.phase === 'practice') show(makeText('(practice)', [0, -0.08], 0.07));
+  show(makeText('A new fishing spot!', [0, 0.1], 0.12));   // practice: 'Practice' in the top left corner (showPhaseLabel)
   // a map pin drops above the title and bounces
   const [w, h] = psychoJS.window.size;
   const pin = makeImage(IMAGES.pin, [0, 0.86], [0.22 * h / w, 0.22]);
@@ -1163,12 +1360,7 @@ async function runBlock(megablock, block,
   const zone = newZone(megablock, block);
   zone.layout = state.phase === 'tutorial' ? null : newDayLayout();
 
-  // new day: rising sun button
-  drawScene(zone);
-  if (state.phase === 'tutorial') show(await makeRichText('A new day begins: press [Space] to start it.', [0, 0.3], 0.065, TIP_RGB));
-  const go = makeIconButton('sunrise', [0, 0.04], 0.3);   // above the mast (top at y = -0.16)
-  showButton(go);
-  await waitForClick([go.rect], undefined, [[KEY.space]]);
+  await dayStartScreen(zone);
 
   let outcome;
   while (true) {
@@ -1191,6 +1383,15 @@ async function runBlock(megablock, block,
   await endOfBlockScreen(zone, outcome);
   if (outcome !== 'no_trials_remaining' && state.phase === 'main') await endOfBlockRatings(zone);
   return outcome;
+}
+
+/** New day: rising sun button (Space or click). */
+async function dayStartScreen(zone) {
+  drawScene(zone);
+  if (state.phase === 'tutorial') show(await makeRichText('A new day begins: press [Space] to start it.', [0, 0.3], 0.065, TIP_RGB));
+  const go = makeIconButton('sunrise', [0, 0.04], 0.3);   // above the mast (top at y = -0.16)
+  showButton(go);
+  await waitForClick([go.rect], undefined, [[KEY.space]]);
 }
 
 function isProbeTrial(zone) {
@@ -1337,7 +1538,8 @@ function drawScene(zone) {
 // TRIAL
 // ======================================================================================
 
-/** One trial: values from `row`, positions from `positionRow`. guide = { text, allowed } (tutorial). */
+/** One trial: values from `row`, positions from `positionRow`. guide (tutorial) = { text: yellow instruction, allowed:
+ * creatures that can be caught, explain: white explanation above it, changes: row of the last catch (arrows of change) }. */
 async function playTrial(zone, row, positionRow = row, guide = null) {
   zone.trial++;
 
@@ -1345,7 +1547,9 @@ async function playTrial(zone, row, positionRow = row, guide = null) {
   zone.shown = { row, positionRow };   // shown again between catches and during goal setting
   const creatures = drawShownCreatures(zone);
 
-  if (guide) show(await makeRichText(guide.text, [0, 0.12], 0.065, TIP_RGB));
+  if (guide?.explain) show(await makeRichText(guide.explain, TUTORIAL_TEXT.explain, 0.065));
+  if (guide?.text) show(await makeRichText(guide.text, guide.explain ? TUTORIAL_TEXT.action : [0, 0.12], 0.065, TIP_RGB));
+  if (guide?.changes) show(...await changeArrows(zone, guide.changes));
   const clickable = guide?.allowed ? creatures.filter((c) => guide.allowed.includes(c.name)) : creatures;
   const autoChoice = () => {
     const previous = clickable.findIndex((c) => c.name === zone.option);
@@ -1460,11 +1664,14 @@ function drawShownCreatures(zone, opacity = 1) {
 }
 
 /** Between two catches: the creatures of the last trial stay on screen; the net of the boat glows (Space: fish again). */
-async function fishAgainButton(zone) {
+async function fishAgainButton(zone, explain = null, arrows = [], textPos = TUTORIAL_TEXT) {
   drawScene(zone);
   drawShownCreatures(zone);
+  if (explain) show(await makeRichText(explain, textPos.explain, 0.065), ...await Promise.all(arrows.map((points) => makeArrow(points))));
   await wait(CONFIG.fishAgainDelay);
-  if (state.phase === 'tutorial') show(await makeRichText('Press [Space] to fish again.', [0, 0.15], 0.075, TIP_RGB));
+  if (state.phase === 'tutorial') {
+    show(await makeRichText('Press [Space] to fish again.', explain ? textPos.action : [0, 0.15], 0.075, TIP_RGB));
+  }
   const net = makeNetButton();
   const start = now();
   await waitWithReminder('Press [Space] to fish again.', [0, 0.15], [net.target], () => net.pulse(start), undefined,
@@ -1482,9 +1689,20 @@ async function goalSettingScreen(zone, nextRow, tip = false) {
   drawScene(zone);
   zone.shown = { row: nextRow, positionRow: zone.layout ?? nextRow };   // the creatures of the next trial
   drawShownCreatures(zone);
-  if (tip) {
+  // tip: true (slide tutorial): one yellow instruction; or { explain, action, chosenExplain, chosenAction } (integrated
+  // tutorial): white explanation and yellow action, replaced by the chosen* ones once a goal is chosen
+  let tipChosen = [];
+  let tipFirst = [];
+  if (tip === true) {
     show(await makeRichText('Click or drag in the glowing band to set your goal.\nLook at the coins you would earn, then press [Space] to confirm.',
       [0, 0.2], 0.06, TIP_RGB));
+  } else if (tip) {
+    const lines = async (explain, action) => [
+      ...(explain ? [await makeRichText(explain, GOAL_TIP_POS.explain, 0.065)] : []),
+      ...(action ? [await makeRichText(action, GOAL_TIP_POS.action, 0.065, TIP_RGB)] : [])];
+    tipFirst = await lines(tip.explain, tip.action);
+    tipChosen = await lines(tip.chosenExplain, tip.chosenAction);
+    show(...tipFirst);
   }
   const minLength = netToLength(CONFIG.goalMin);
   const maxLength = netToLength(CONFIG.goalMax);
@@ -1517,6 +1735,8 @@ async function goalSettingScreen(zone, nextRow, tip = false) {
     hide(goalStims);
     if (firstChoiceRt === null) {
       firstChoiceRt = now() - start;
+      hide(tipFirst);
+      show(...tipChosen);
       hide(bandStims);
       bandStims = makeBand(0.25);
       show(...bandStims);
@@ -1717,6 +1937,102 @@ async function sliderScreen(title, items, autoValue) {
   }
 }
 
+// Trend rating: a best guess and a zone where the trend could also be (its width: the uncertainty), on a -1..1 line.
+const INTERVAL = { y: 0.05, length: 1.0, startHalfWidth: 0.2, handleGrab: 0.035 };
+const ZONE_HEX = '#F5B82E';   // yellow edges and zone, as on the instruction slide
+const GUESS_HEX = '#FF6169';  // colour of the disc (images/icons/slider_marker.png): the best guess and its caption
+
+/** Trend rating: click on the line for the best guess (disc); a zone appears around it, symmetric: dragging either
+ * yellow edge widens or narrows it on both sides (narrow: sure, wide: unsure; cut at the ends of the line). Dragging
+ * elsewhere on the line moves the guess with its zone. Confirm (click or Space) once a guess is made. Returns { best,
+ * half, low, high, rt, rtFirst } (-1..1; half: half-width of the zone, low / high: its edges on the line). */
+async function intervalRatingScreen(title, labels) {
+  clearScreen();
+  drawBackgroundImage(IMAGES.plainSea);
+  const { y, length } = INTERVAL;
+  const xOf = (r) => r * length / 2;
+  const rOf = (x) => Math.max(-1, Math.min(1, x / (length / 2)));
+  show(await makeRichText(title, [0, 0.6], 0.065),
+    makeBar(-length / 2, y, length, 0.006, 'white', 1),
+    ...[-1, 0, 1].map((r) => makeBar(xOf(r) - 0.002, y, 0.004, 0.05, 'white', 1)),
+    ...labels.map((label, k) => makeText(label, [xOf(k - 1), y - 0.09], 0.045)),
+    await makeRichText('Click on the line for your **best guess**, then drag the **yellow edges**:\n'
+      + 'a narrow zone if you are sure, a wide zone if you are not.', [0, -0.42], 0.05));
+  const bestLabel = makeText('Your best guess', [0, -2], 0.045, 1.6, new util.Color(GUESS_HEX));
+  const zoneLabel = makeText('Where it could also be', [0, -2], 0.045, 1.6, new util.Color(ZONE_HEX));
+  show(bestLabel, zoneLabel);
+  const button = await makeKeyButton('Confirm', [0, -0.7]);
+  const [w, h] = psychoJS.window.size;
+  let best = null;
+  let half = INTERVAL.startHalfWidth;
+  let dynamic = [];
+  const edges = () => [Math.max(-1, best - half), Math.min(1, best + half)];
+  const redraw = () => {   // the zone, its edges and the disc, made again (a changed stimulus would be drawn on top)
+    hide(dynamic);
+    const [low, high] = edges();
+    const [left, right] = [xOf(low), xOf(high)];
+    dynamic = [
+      new visual.Rect({ win: psychoJS.window, units: 'norm', pos: [(left + right) / 2, y], width: Math.max(right - left, 0.002),
+        height: 0.09, fillColor: new util.Color(ZONE_HEX), lineColor: new util.Color(ZONE_HEX), lineWidth: 0, opacity: 0.3 }),
+      makeBar(left - 0.007, y, 0.014, 0.12, ZONE_HEX, 1),
+      makeBar(right - 0.007, y, 0.014, 0.12, ZONE_HEX, 1),
+      makeImage(IMAGES.sliderMarker, [xOf(best), y], [0.055 * h / w, 0.055]),
+    ];
+    show(...dynamic);
+    bestLabel.pos = [xOf(best), y + 0.1];
+    zoneLabel.pos = [xOf((low + high) / 2), y - 0.17];
+  };
+
+  const start = now();
+  if (AUTO) {
+    await wait(FAST ? 0 : 1);
+    best = -1 + 2 * Math.random();
+    half = 0.05 + 0.5 * Math.random();
+    clearScreen();
+    return { best, half, low: Math.max(-1, best - half), high: Math.min(1, best + half), rt: now() - start, rtFirst: 0 };
+  }
+  let rtFirst = null;
+  let drag = null;
+  let wasPressed = mouse.getPressed()[0] === 1;
+  takeKeys();
+  while (true) {
+    await nextFrame();
+    if (takeKeys().includes(KEY.space) && best !== null) break;
+    const pressed = mouse.getPressed()[0] === 1;
+    const [mx, my] = mouse.getPos();
+    if (pressed && !wasPressed) {
+      if (best !== null && button.rect.contains(mouse)) {
+        if (button.rect.press) await button.rect.press();
+        break;
+      }
+      if (Math.abs(my - y) < 0.09 && Math.abs(mx) <= length / 2 + 0.05) {
+        const onEdge = best !== null && edges().some((edge) => Math.abs(mx - xOf(edge)) < INTERVAL.handleGrab);
+        drag = onEdge ? 'edge' : 'best';
+      }
+    }
+    if (!pressed) drag = null;
+    if (pressed && drag) {
+      const r = rOf(mx);
+      const before = [best, half].join();
+      if (best === null) {
+        rtFirst = now() - start;
+        best = r;
+        showButton(button);
+      } else if (drag === 'best') {
+        best = r;
+      } else {
+        half = Math.abs(r - best);   // symmetric: both edges move
+      }
+      if ([best, half].join() !== before) redraw();
+    }
+    wasPressed = pressed;
+  }
+  const [low, high] = edges();
+  const result = { best, half, low, high, rt: now() - start, rtFirst };
+  clearScreen();
+  return result;
+}
+
 async function endOfBlockRatings(zone) {
   const random = (item) => item.ticks[0] + Math.random() * (item.ticks[item.ticks.length - 1] - item.ticks[0]);
 
@@ -1726,11 +2042,12 @@ async function endOfBlockRatings(zone) {
   )), random);
   const feelings = { ...Object.fromEntries(emotions.map((e, i) => [e, round3(r.ratings[i])])), rt: round3(r.rt) };
 
-  r = await sliderScreen('Overall, in this fishing spot, **from one catch to the next**,\nthe amounts of the creatures...', [
-    { question: 'Direction', labels: ['Strongly decrease', 'Stay stable', 'Strongly increase'], ticks: [-1, 0, 1], y: 0.3 },
-    { question: 'How sure are you?', labels: ['Not sure at all', 'Completely sure'], ticks: [0, 100], y: -0.3 },
-  ], random);
-  const trend = { trend_direction: round3(r.ratings[0]), trend_certainty: round3(r.ratings[1]), rt_trend: round3(r.rt) };
+  // trend: best guess (trend_direction, -1..1) and the symmetric zone where it could also be: trend_width = 2 x its
+  // half-width (the uncertainty, even where the zone is cut at an end of the line); trend_low..trend_high: the zone shown
+  const t = await intervalRatingScreen('Overall, in this fishing spot, **from one catch to the next**,\nthe amounts of the creatures...',
+    ['Strongly decrease', 'Stay stable', 'Strongly increase']);
+  const trend = { trend_direction: round3(t.best), trend_low: round3(t.low), trend_high: round3(t.high),
+    trend_width: round3(2 * t.half), rt_trend: round3(t.rt), rt_trend_first: round3(t.rtFirst) };
 
   // perceived difficulty of the goal of the day: -1 too easy, 0 about right, 1 too ambitious
   r = await sliderScreen('Looking back, your **goal** for this day was...', [
